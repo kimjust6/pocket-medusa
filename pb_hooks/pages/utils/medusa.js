@@ -33,6 +33,7 @@ const {
     pbSaveProductVariants,
     pbGetNextOrderDisplayId,
     pbListPromotions,
+    pbSavePromotion,
     pbListTaxRegions,
     pbListPriceLists,
     pbListShippingOptions,
@@ -500,7 +501,8 @@ function recalculateCart(cart, deps = {}) {
     let discountTotal = 0;
     let freeShippingPromo = false;
     (cart.promotions || []).forEach((promo) => {
-        if (promo.min_subtotal && subtotal < Number(promo.min_subtotal)) return;
+        const minSub = promo.min_subtotal ? roundPrice(Number(promo.min_subtotal) * region.rate, currency) : 0;
+        if (minSub > 0 && subtotal < minSub) return;
         if (promo.type === "percentage") {
             discountTotal += roundPrice((subtotal * promo.value) / 100, currency);
         } else if (promo.type === "fixed") {
@@ -984,7 +986,22 @@ function findActivePromo(code, deps = {}) {
     if (app) {
         const dbPromos = pbListPromotions(app);
         if (Array.isArray(dbPromos)) {
-            const match = dbPromos.find((p) => p.code === clean && p.active);
+            const nowMs = deps.now ? new Date(deps.now).getTime() : Date.now();
+            const match = dbPromos.find((p) => {
+                if (p.code !== clean || !p.active) return false;
+                if (p.starts_at) {
+                    const startMs = new Date(p.starts_at).getTime();
+                    if (!Number.isNaN(startMs) && startMs > nowMs) return false;
+                }
+                if (p.ends_at) {
+                    const endMs = new Date(p.ends_at).getTime();
+                    if (!Number.isNaN(endMs) && endMs < nowMs) return false;
+                }
+                if (Number(p.usage_limit || 0) > 0 && Number(p.used_count || 0) >= Number(p.usage_limit)) {
+                    return false;
+                }
+                return true;
+            });
             return match || null;
         }
     }
@@ -1056,7 +1073,7 @@ function listPaymentProviders(regionId) {
         { id: "pp_system_default", is_enabled: true },
         { id: "pp_stripe_stripe", is_enabled: true },
     ];
-    if (typeof process !== "undefined" && process?.env?.NEXT_PUBLIC_ADYEN_CLIENT_KEY) {
+    if (typeof process !== "undefined" && (process?.env?.ADYEN_CLIENT_KEY || process?.env?.NEXT_PUBLIC_ADYEN_CLIENT_KEY)) {
         providers.push({ id: "pp_adyen_adyen", is_enabled: true });
     }
     return providers;
@@ -1231,7 +1248,7 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
                 ? Math.max(0, Number(invItem.stocked_quantity || 0) - Number(invItem.reserved_quantity || 0))
                 : Number(variant.inventory_quantity || 0);
             if (available < qty) {
-                throw new Error(`Insufficient stock for ${item.title || variant.title || variant.sku || variant.id} (available: ${Math.max(0, available)}, requested: ${qty})`);
+                throw new Error(`Insufficient stock for ${item.product_title || item.title || variant.title || variant.sku || variant.id} (available: ${Math.max(0, available)}, requested: ${qty})`);
             }
         }
         matchedItems.push({ item, prod, variant, invItem, qty });
@@ -1259,7 +1276,7 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
                     line_item_id: item.id || "",
                     order_id: orderId,
                     quantity: qty,
-                    description: `Order #${displayId} (${item.title || variant?.title || variant?.sku || ""})`,
+                    description: `Order #${displayId} (${item.product_title || item.title || variant?.title || variant?.sku || ""})`,
                 });
             }
         }
@@ -1298,6 +1315,16 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
     if (app) {
         pbSaveOrder(app, order);
         pbDeleteCart(app, refreshed.id);
+        if (Array.isArray(refreshed.promotions) && refreshed.promotions.length > 0) {
+            const dbPromos = pbListPromotions(app) || [];
+            refreshed.promotions.forEach((applied) => {
+                const dbPromo = dbPromos.find((p) => p.code === applied.code || (applied.id && p.id === applied.id));
+                if (dbPromo) {
+                    dbPromo.used_count = Number(dbPromo.used_count || 0) + 1;
+                    pbSavePromotion(app, dbPromo);
+                }
+            });
+        }
     } else {
         persistOrderToPocketBase(order);
     }

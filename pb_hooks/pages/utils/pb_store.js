@@ -50,7 +50,7 @@ function readJson(rec, field, fallback = null) {
 
 function findOneByField(app, collection, field, value) {
     try {
-        const safe = String(value || "").replace(/'/g, "\\'");
+        const safe = String(value || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
         const rows = app.findRecordsByFilter(collection, `${field} = '${safe}'`, "", 1, 0);
         return rows && rows.length > 0 ? rows[0] : null;
     } catch (_) {
@@ -383,7 +383,7 @@ function pbGetOrder(app, orderId) {
 
 function pbListOrdersByEmail(app, email) {
     try {
-        const safe = String(email || "").trim().toLowerCase().replace(/'/g, "\\'");
+        const safe = String(email || "").trim().toLowerCase().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
         const rows = app.findRecordsByFilter("store_orders", `email = '${safe}'`, "-created", 100, 0);
         return (rows || []).map((r) => readJson(r, "payload", null)).filter(Boolean);
     } catch (_) {
@@ -462,6 +462,8 @@ function pbSaveCustomer(app, customer) {
         rec.set("last_name", customer.last_name || "");
         rec.set("phone", customer.phone || "");
         rec.set("addresses", JSON.stringify(customer.addresses || []));
+        rec.set("group_ids", JSON.stringify(customer.group_ids || []));
+        rec.set("metadata", JSON.stringify(customer.metadata || {}));
         rec.set("verified", customer.verified !== undefined ? Boolean(customer.verified) : true);
         rec.set("verification_token", customer.verification_token || "");
         rec.set("verification_expires_at", customer.verification_expires_at || "");

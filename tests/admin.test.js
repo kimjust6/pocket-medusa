@@ -417,4 +417,77 @@ describe("Medusa Admin Portal & Backend Migration", () => {
         const invAfterSecondCall = admin.listAdminInventoryItems({ app }).find((i) => i.id === "inv_var_1");
         assert.equal(invAfterSecondCall.stocked_quantity, 12);
     });
+
+    it("enforces promotion schedule/usage limits, converts min_subtotal by region, and persists customer groups", () => {
+        const app = createMockPbApp();
+
+        // Expired and future promos should be rejected
+        admin.saveAdminPromotion({
+            code: "EXPIRED10",
+            type: "percentage",
+            value: 10,
+            active: true,
+            ends_at: "2020-01-01T00:00:00Z",
+        }, { app });
+        admin.saveAdminPromotion({
+            code: "FUTURE10",
+            type: "percentage",
+            value: 10,
+            active: true,
+            starts_at: "2099-01-01T00:00:00Z",
+        }, { app });
+
+        // Usage-limited promo (limit 1) with min_subtotal $50 USD
+        admin.saveAdminPromotion({
+            code: "ONCE50",
+            type: "percentage",
+            value: 10,
+            active: true,
+            usage_limit: 1,
+            used_count: 0,
+            min_subtotal: 50,
+        }, { app });
+
+        // Add regional EUR region (rate 0.92)
+        admin.saveAdminRegion({
+            id: "reg_eu",
+            name: "Europe",
+            currency_code: "eur",
+            rate: 0.92,
+            countries_csv: "de,fr",
+        }, { app });
+
+        const cart = medusa.getOrCreateCart(null, "reg_eu", { app });
+        medusa.addLineItem(cart.id, "var_1", 1, "reg_eu", { app }); // 40 USD * 0.92 = 36.80 EUR (< 50 * 0.92 = 46.00 EUR)
+        assert.throws(() => medusa.applyPromoCode(cart.id, "EXPIRED10", { app }), /Invalid promotion code/);
+        assert.throws(() => medusa.applyPromoCode(cart.id, "FUTURE10", { app }), /Invalid promotion code/);
+
+        let promoCart = medusa.applyPromoCode(cart.id, "ONCE50", { app });
+        assert.equal(promoCart.discount_total, 0); // Below 46.00 EUR min_subtotal
+
+        promoCart = medusa.addLineItem(cart.id, "var_1", 1, "reg_eu", { app }); // 73.60 EUR >= 46.00 EUR
+        assert.ok(promoCart.discount_total > 0);
+
+        medusa.updateCartAddresses(cart.id, {
+            email: "vip@pocketstore.example",
+            shipping_address: { first_name: "V", last_name: "P", address_1: "1 Rue", city: "Paris", postal_code: "75001", country_code: "fr" },
+        }, { app });
+        medusa.completeCart(cart.id, null, { app });
+
+        // Usage count incremented -> second use should be rejected
+        const cart2 = medusa.getOrCreateCart(null, "reg_us", { app });
+        assert.throws(() => medusa.applyPromoCode(cart2.id, "ONCE50", { app }), /Invalid promotion code/);
+
+        // Customer group_ids and metadata persist via pbSaveCustomer
+        admin.saveAdminCustomer({
+            email: "vip@pocketstore.example",
+            first_name: "VIP",
+            group_ids: ["cg_vip"],
+            metadata: { tier: "gold" },
+        }, { app });
+        const listed = admin.listAdminCustomers({ q: "vip@pocketstore.example" }, { app });
+        assert.equal(listed.length, 1);
+        assert.deepEqual(listed[0].group_ids, ["cg_vip"]);
+        assert.deepEqual(listed[0].metadata, { tier: "gold" });
+    });
 });
