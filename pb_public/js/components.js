@@ -211,6 +211,7 @@
                 adding.value = true;
                 try {
                     await store.addToCart(firstVariant.id, 1);
+                } catch (_) {
                 } finally {
                     adding.value = false;
                 }
@@ -367,7 +368,12 @@
             function close() {
                 store.cartDrawerOpen.value = false;
             }
-            return { store, close };
+            async function handleUpdateItem(lineItemId, qty) {
+                try {
+                    await store.updateCartItem(lineItemId, qty);
+                } catch (_) {}
+            }
+            return { store, close, handleUpdateItem };
         },
         template: `
             <div v-if="store.cartDrawerOpen.value" class="fixed inset-0 z-50 flex justify-end">
@@ -401,9 +407,9 @@
                                 <p class="text-xs opacity-60">{{ item.variant_title }}</p>
                                 <div class="flex items-center justify-between mt-2">
                                     <div class="join border border-base-content/20 rounded-lg">
-                                        <button type="button" class="btn btn-xs btn-ghost join-item" @click="store.updateCartItem(item.id, item.quantity - 1)">-</button>
+                                        <button type="button" class="btn btn-xs btn-ghost join-item" @click="handleUpdateItem(item.id, item.quantity - 1)">-</button>
                                         <span class="px-2 text-xs flex items-center">{{ item.quantity }}</span>
-                                        <button type="button" class="btn btn-xs btn-ghost join-item" @click="store.updateCartItem(item.id, item.quantity + 1)">+</button>
+                                        <button type="button" class="btn btn-xs btn-ghost join-item" @click="handleUpdateItem(item.id, item.quantity + 1)">+</button>
                                     </div>
                                     <span class="font-semibold text-sm">{{ item.formatted_total }}</span>
                                 </div>

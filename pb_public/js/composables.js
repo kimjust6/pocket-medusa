@@ -99,8 +99,13 @@
         const locales = ref(initialPayload?.locales || []);
         const customer = ref(initialPayload?.customer || null);
         const cartDrawerOpen = ref(false);
+        const cartSyncing = ref(false);
         const toast = ref(null);
         let toastTimer = null;
+        let lastConfirmedCart = cart.value;
+        let mutationSeq = 0;
+        let activeMutations = 0;
+        let cartQueue = Promise.resolve();
 
         function showToast(message, type = 'success') {
             toast.value = { message, type };
@@ -110,9 +115,103 @@
             }, 3200);
         }
 
+        function formatOptimisticMoney(amount, currencyCode) {
+            const code = String(currencyCode || 'usd').toUpperCase();
+            return `${code} ${Number(amount || 0).toFixed(2)}`;
+        }
+
+        function recomputeOptimisticCart(nextCart) {
+            const currency = nextCart.currency_code || 'usd';
+            let subtotal = 0;
+            let itemCount = 0;
+            const items = (nextCart.items || []).map((item) => {
+                const qty = Math.max(0, Number(item.quantity || 0));
+                const unitPrice = Number(item.unit_price || 0);
+                const lineTotal = Math.round(unitPrice * qty * 100) / 100;
+                subtotal += lineTotal;
+                itemCount += qty;
+                return {
+                    ...item,
+                    quantity: qty,
+                    total: lineTotal,
+                    formatted_total: formatOptimisticMoney(lineTotal, currency),
+                };
+            });
+            subtotal = Math.round(subtotal * 100) / 100;
+            const discountTotal = Math.min(subtotal, Number(nextCart.discount_total || 0));
+            const threshold = Number(nextCart.free_shipping_threshold || 100);
+            const freeRemaining = Math.max(0, Math.round((threshold - (subtotal - discountTotal)) * 100) / 100);
+            const taxable = Math.max(0, subtotal - discountTotal);
+            const shippingTotal = Number(nextCart.shipping_total || 0);
+            const taxTotal = Number(nextCart.tax_total || 0);
+            const total = Math.round((taxable + shippingTotal + taxTotal) * 100) / 100;
+            return {
+                ...nextCart,
+                items,
+                item_count: itemCount,
+                subtotal,
+                discount_total: discountTotal,
+                free_shipping_remaining: freeRemaining,
+                total,
+                formatted_subtotal: formatOptimisticMoney(subtotal, currency),
+                formatted_total: formatOptimisticMoney(total, currency),
+            };
+        }
+
+        function enqueueCartMutation(optimisticMutator, requestFn) {
+            const mySeq = ++mutationSeq;
+            activeMutations += 1;
+            cartSyncing.value = true;
+
+            if (typeof optimisticMutator === 'function') {
+                const draft = {
+                    ...cart.value,
+                    items: (cart.value?.items || []).map((i) => ({ ...i })),
+                };
+                const mutated = optimisticMutator(draft);
+                if (mutated) {
+                    cart.value = recomputeOptimisticCart(mutated);
+                }
+            }
+
+            const run = cartQueue.then(async () => {
+                try {
+                    const res = await requestFn();
+                    if (res?.cart) {
+                        lastConfirmedCart = res.cart;
+                        if (mySeq === mutationSeq) {
+                            cart.value = res.cart;
+                        }
+                    }
+                    return res;
+                } catch (err) {
+                    const fallback = err?.data?.cart || lastConfirmedCart;
+                    if (fallback) {
+                        lastConfirmedCart = fallback;
+                        if (mySeq === mutationSeq) {
+                            cart.value = fallback;
+                        }
+                    }
+                    showToast(err?.message || 'Unable to update cart', 'error');
+                    throw err;
+                } finally {
+                    activeMutations = Math.max(0, activeMutations - 1);
+                    cartSyncing.value = activeMutations > 0;
+                }
+            });
+
+            cartQueue = run.catch(() => {});
+            return run;
+        }
+
         function syncFromPayload(payload) {
             if (!payload) return;
-            if (payload.cart) cart.value = payload.cart;
+            if (payload.cart) {
+                lastConfirmedCart = payload.cart;
+                if (activeMutations === 0) {
+                    cart.value = payload.cart;
+                }
+            }
             if (payload.region) region.value = payload.region;
             if (payload.regions) regions.value = payload.regions;
             if (payload.locale) locale.value = payload.locale;
@@ -121,36 +220,57 @@
         }
 
         async function addToCart(variantId, quantity = 1) {
-            const res = await storeClient.cartAction('add', { variant_id: variantId, quantity });
-            if (res?.cart) cart.value = res.cart;
+            const res = await enqueueCartMutation(null, () =>
+                storeClient.cartAction('add', { variant_id: variantId, quantity })
+            );
             cartDrawerOpen.value = true;
             showToast('Added to cart');
             return res;
         }
 
         async function updateCartItem(lineItemId, quantity) {
-            const res = await storeClient.cartAction('update', { line_item_id: lineItemId, quantity });
-            if (res?.cart) cart.value = res.cart;
-            return res;
+            const qty = parseInt(quantity, 10);
+            return enqueueCartMutation(
+                (draft) => {
+                    if (Number.isNaN(qty) || qty <= 0) {
+                        draft.items = draft.items.filter((i) => i.id !== lineItemId);
+                    } else {
+                        const target = draft.items.find((i) => i.id === lineItemId);
+                        if (target) target.quantity = qty;
+                    }
+                    return draft;
+                },
+                () => storeClient.cartAction('update', { line_item_id: lineItemId, quantity: qty })
+            );
         }
 
         async function removeCartItem(lineItemId) {
-            const res = await storeClient.cartAction('remove', { line_item_id: lineItemId });
-            if (res?.cart) cart.value = res.cart;
-            return res;
+            return enqueueCartMutation(
+                (draft) => {
+                    draft.items = draft.items.filter((i) => i.id !== lineItemId);
+                    return draft;
+                },
+                () => storeClient.cartAction('remove', { line_item_id: lineItemId })
+            );
         }
 
         async function applyPromo(code) {
-            const res = await storeClient.cartAction('apply_promo', { code });
-            if (res?.cart) cart.value = res.cart;
+            const res = await enqueueCartMutation(null, () =>
+                storeClient.cartAction('apply_promo', { code })
+            );
             showToast(`Promo code ${code.toUpperCase()} applied`);
             return res;
         }
 
         async function removePromo(code) {
-            const res = await storeClient.cartAction('remove_promo', { code });
-            if (res?.cart) cart.value = res.cart;
-            return res;
+            return enqueueCartMutation(
+                (draft) => {
+                    const clean = String(code || '').trim().toUpperCase();
+                    draft.promotions = (draft.promotions || []).filter((p) => p.code !== clean);
+                    return draft;
+                },
+                () => storeClient.cartAction('remove_promo', { code })
+            );
         }
 
         async function switchRegion(regionId) {
@@ -182,6 +302,8 @@
             locales,
             customer,
             cartDrawerOpen,
+            cartSyncing,
+            hasPendingCartMutations: () => activeMutations > 0,
             toast,
             showToast,
             syncFromPayload,

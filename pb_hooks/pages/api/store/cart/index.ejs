@@ -10,51 +10,55 @@
         updateCartLocale,
         transferCart,
         listShippingOptions,
+        resolveRegionSync,
     } = require(`${__hooks}/pages/utils/medusa.js`)
-    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+    const { DEFAULT_REGION_CODE } = require(`${__hooks}/pages/utils/constants.js`)
+    const { getCookieValue, getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
 
-    const session = getStoreSession(api)
     const method = String(request?.method || 'GET').toUpperCase()
     response.header('Cache-Control', 'no-store')
 
     if (method === 'POST') {
+        const cartId = getCookieValue(api, 'cart_id', '')
+        const region = resolveRegionSync(getCookieValue(api, 'region_code', DEFAULT_REGION_CODE))
         let body = {}
         try {
             body = typeof request?.body === 'function' ? request.body() : request?.body || {}
         } catch (_) {}
         const action = String(body?.action || '').trim()
         try {
-            let cart = session.cart
+            let cart
             if (action === 'add') {
-                cart = addLineItem(session.cartId, body.variant_id, body.quantity || 1, session.region.id)
+                cart = addLineItem(cartId || null, body.variant_id, body.quantity || 1, region.id)
             } else if (action === 'update') {
-                cart = updateLineItem(session.cartId, body.line_item_id, body.quantity)
+                cart = updateLineItem(cartId || null, body.line_item_id, body.quantity)
             } else if (action === 'remove') {
-                cart = removeLineItem(session.cartId, body.line_item_id)
+                cart = removeLineItem(cartId || null, body.line_item_id)
             } else if (action === 'apply_promo') {
-                cart = applyPromoCode(session.cartId, body.code)
+                cart = applyPromoCode(cartId || null, body.code)
             } else if (action === 'remove_promo') {
-                cart = removePromoCode(session.cartId, body.code)
+                cart = removePromoCode(cartId || null, body.code)
             } else if (action === 'apply_promotions') {
-                cart = applyPromotions(session.cartId, Array.isArray(body.codes) ? body.codes : [])
+                cart = applyPromotions(cartId || null, Array.isArray(body.codes) ? body.codes : [])
             } else if (action === 'set_locale') {
-                cart = updateCartLocale(session.cartId, body.locale)
+                cart = updateCartLocale(cartId || null, body.locale)
                 setCookieHeader(api, 'locale', cart.locale)
                 setCookieHeader(api, '_medusa_locale', cart.locale)
             } else if (action === 'transfer_cart') {
-                if (session.customerToken) {
-                    cart = transferCart(session.cartId, session.customerToken) || session.cart
-                }
+                const customerToken = getCookieValue(api, 'customer_token', '')
+                cart = (customerToken ? transferCart(cartId || null, customerToken) : null) || getOrCreateCart(cartId || null, region.id)
             } else {
-                cart = getOrCreateCart(session.cartId, session.region.id)
+                cart = getOrCreateCart(cartId || null, region.id)
             }
             setCookieHeader(api, 'cart_id', cart.id)
-            response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
+            response.json(200, { cart, shippingOptions: listShippingOptions(cart) })
         } catch (err) {
-            response.json(400, { error: err?.message || 'Cart action failed', cart: session.cart })
+            const fallbackCart = getOrCreateCart(cartId || null, region.id)
+            response.json(400, { error: err?.message || 'Cart action failed', cart: fallbackCart })
         }
     } else {
+        const session = getStoreSession(api, { persistCart: true })
         setCookieHeader(api, 'cart_id', session.cart.id)
-        response.json(200, { cart: session.cart, shippingOptions: listShippingOptions(session.cart.id) })
+        response.json(200, { cart: session.cart, shippingOptions: listShippingOptions(session.cart) })
     }
 </script>

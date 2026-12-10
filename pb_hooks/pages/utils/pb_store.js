@@ -29,9 +29,16 @@ function readNum(rec, field, fallback = 0) {
 
 function readJson(rec, field, fallback = null) {
     if (!rec) return fallback;
-    let raw = null;
-    if (typeof rec.get === "function") raw = rec.get(field);
-    else raw = rec[field];
+    if (typeof rec.getString === "function") {
+        const str = rec.getString(field);
+        if (!str) return fallback;
+        try {
+            return JSON.parse(str);
+        } catch (_) {
+            return fallback;
+        }
+    }
+    const raw = typeof rec.get === "function" ? rec.get(field) : rec[field];
     if (raw == null || raw === "") return fallback;
     if (typeof raw === "object") return raw;
     try {

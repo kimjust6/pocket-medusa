@@ -16,6 +16,7 @@ const {
     pbListCollections,
     pbListCategories,
     pbListProducts,
+    pbGetProductById,
     pbGetCart,
     pbSaveCart,
     pbDeleteCart,
@@ -367,11 +368,36 @@ function priceProductForRegion(product, region) {
 function recalculateCart(cart, deps = {}) {
     const region = resolveRegionSync(cart.region_id, deps);
     const currency = region.currency_code;
-    const state = getCatalogBackend(deps);
+    const app = getPbApp(deps);
+    const items = cart.items || [];
+
+    let fallbackProducts = null;
+    const productById = {};
+    if (items.length > 0) {
+        if (app) {
+            for (let i = 0; i < items.length; i++) {
+                const pid = items[i].product_id;
+                if (pid && !Object.prototype.hasOwnProperty.call(productById, pid)) {
+                    const pbProd = pbGetProductById(app, pid);
+                    if (pbProd) {
+                        productById[pid] = pbProd;
+                    } else {
+                        if (!fallbackProducts) fallbackProducts = getDemoState().products || [];
+                        productById[pid] = fallbackProducts.find((p) => p.id === pid) || null;
+                    }
+                }
+            }
+        } else {
+            const state = getCatalogBackend(deps);
+            (state.products || []).forEach((p) => {
+                productById[p.id] = p;
+            });
+        }
+    }
 
     let subtotal = 0;
-    cart.items = (cart.items || []).map((item) => {
-        const prod = state.products.find((p) => p.id === item.product_id);
+    cart.items = items.map((item) => {
+        const prod = productById[item.product_id] || null;
         const variant = prod?.variants?.find((v) => v.id === item.variant_id);
         const unitPrice = variant
             ? roundPrice((variant.base_price_usd || 0) * region.rate, currency)
@@ -417,7 +443,6 @@ function recalculateCart(cart, deps = {}) {
     }
 
     let taxRate = 0.08;
-    const app = getPbApp(deps);
     if (app) {
         const taxRegions = pbListTaxRegions(app);
         if (Array.isArray(taxRegions) && taxRegions.length > 0) {
@@ -727,17 +752,22 @@ function getOrCreateCart(cartId, regionOrCountry, deps = {}) {
     if (!existing && cartId && state.carts[cartId]) {
         existing = state.carts[cartId];
     }
-    if (existing) {
+    if (existing && !existing.completed_at) {
+        let regionChanged = false;
         if (regionOrCountry) {
             const nextRegion = resolveRegionSync(regionOrCountry, deps);
             if (nextRegion && nextRegion.id !== existing.region_id) {
                 existing.region_id = nextRegion.id;
+                regionChanged = true;
             }
         }
-        return saveCartState(existing, deps);
+        if (regionChanged || deps.forceSave) {
+            return saveCartState(existing, deps);
+        }
+        return recalculateCart(existing, deps);
     }
     const region = resolveRegionSync(regionOrCountry, deps);
-    const id = cartId || `cart_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const id = (!existing && cartId) ? cartId : `cart_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const cart = {
         id,
         region_id: region.id,
@@ -755,17 +785,21 @@ function getOrCreateCart(cartId, regionOrCountry, deps = {}) {
         completed_at: null,
         created_at: new Date().toISOString(),
     };
+    if (!cartId && deps.persist === false) {
+        return recalculateCart(cart, deps);
+    }
     return saveCartState(cart, deps);
 }
 
 function addLineItem(cartId, variantId, quantity = 1, regionOrCountry, deps = {}) {
     const cart = getOrCreateCart(cartId, regionOrCountry, deps);
-    const state = getCatalogBackend(deps);
+    const app = getPbApp(deps);
+    const products = app ? (pbListProducts(app) || getDemoState().products) : getCatalogBackend(deps).products;
     const qty = Math.min(MAX_LINE_ITEM_QUANTITY, Math.max(1, parseInt(quantity, 10) || 1));
 
     let foundProduct = null;
     let foundVariant = null;
-    for (const p of state.products) {
+    for (const p of products) {
         const v = (p.variants || []).find((vr) => vr.id === variantId);
         if (v) {
             foundProduct = p;
@@ -822,8 +856,10 @@ function updateLineItem(cartId, lineItemId, quantity, deps = {}) {
         }
         const item = cart.items.find((i) => i.id === lineItemId);
         if (item) {
-            const state = getCatalogBackend(deps);
-            const prod = state.products.find((p) => p.id === item.product_id);
+            const app = getPbApp(deps);
+            const prod = app
+                ? (pbGetProductById(app, item.product_id) || getDemoState().products.find((p) => p.id === item.product_id))
+                : getCatalogBackend(deps).products.find((p) => p.id === item.product_id);
             const variant = prod?.variants?.find((v) => v.id === item.variant_id);
             if (
                 variant &&
@@ -930,8 +966,10 @@ function listPaymentProviders(regionId) {
     return providers;
 }
 
-function listShippingOptions(cartId, deps = {}) {
-    const cart = getOrCreateCart(cartId, null, deps);
+function listShippingOptions(cartOrId, deps = {}) {
+    const cart = typeof cartOrId === "object" && cartOrId !== null
+        ? cartOrId
+        : getOrCreateCart(cartOrId, null, deps);
     const region = resolveRegionSync(cart.region_id, deps);
     const stdAmount = roundPrice(10 * region.rate, region.currency_code);
     const expAmount = roundPrice(20 * region.rate, region.currency_code);

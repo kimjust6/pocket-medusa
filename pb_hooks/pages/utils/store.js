@@ -50,13 +50,15 @@ function setCookieHeader(api, name, value, maxAge = 60 * 60 * 24 * 30, opts = {}
     } catch (_) {}
 }
 
-function getStoreSession(api) {
+function getStoreSession(api, opts = {}) {
     const cartId = getCookieValue(api, "cart_id", "");
     const regionCode = getCookieValue(api, "region_code", DEFAULT_REGION_CODE);
     const locale = getCookieValue(api, "locale", "") || getCookieValue(api, "_medusa_locale", DEFAULT_LOCALE);
     const customerToken = getCookieValue(api, "customer_token", "");
     const region = resolveRegionSync(regionCode);
-    const cart = cartId ? getOrCreateCart(cartId, region.id) : getOrCreateCart(null, region.id);
+    const cart = cartId
+        ? getOrCreateCart(cartId, region.id)
+        : getOrCreateCart(null, region.id, { persist: opts.persistCart === true });
     const customer = customerToken ? getCustomer(customerToken) : null;
     return { cartId: cart.id, region, locale, cart, customer, customerToken };
 }

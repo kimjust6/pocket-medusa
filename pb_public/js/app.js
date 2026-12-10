@@ -601,6 +601,7 @@
                     adding.value = true;
                     try {
                         await storeState.addToCart(selectedVariant.value.id, quantity.value);
+                    } catch (_) {
                     } finally {
                         adding.value = false;
                     }
@@ -790,7 +791,9 @@
                     if (init) storeState.syncFromPayload(init);
                     else {
                         const res = await storeClient.fetchCart();
-                        if (res?.cart) storeState.cart.value = res.cart;
+                        if (res?.cart && !storeState.hasPendingCartMutations()) {
+                            storeState.syncFromPayload({ cart: res.cart });
+                        }
                     }
                 });
                 async function updateQty(lineItemId, qty) {
@@ -801,7 +804,15 @@
                         itemError.value = err?.message || 'Unable to update item quantity';
                     }
                 }
-                return { store: storeState, itemError, updateQty };
+                async function removeItem(lineItemId) {
+                    itemError.value = '';
+                    try {
+                        await storeState.removeCartItem(lineItemId);
+                    } catch (err) {
+                        itemError.value = err?.message || 'Unable to remove item';
+                    }
+                }
+                return { store: storeState, itemError, updateQty, removeItem };
             },
             template: `
                 <section class="max-w-6xl mx-auto px-4 md:px-8 py-10 not-prose">
@@ -838,11 +849,11 @@
                                     <div class="text-xs opacity-65 mb-2">{{ item.variant_title }} &middot; {{ item.formatted_unit_price }} each</div>
                                     <div class="flex items-center gap-3">
                                         <div class="join border border-base-content/20 rounded-lg">
-                                            <button type="button" class="btn btn-xs btn-ghost join-item" @click="store.updateCartItem(item.id, item.quantity - 1)">-</button>
+                                            <button type="button" class="btn btn-xs btn-ghost join-item" @click="updateQty(item.id, item.quantity - 1)">-</button>
                                             <span class="px-3 text-xs flex items-center">{{ item.quantity }}</span>
-                                            <button type="button" class="btn btn-xs btn-ghost join-item" @click="store.updateCartItem(item.id, item.quantity + 1)">+</button>
+                                            <button type="button" class="btn btn-xs btn-ghost join-item" @click="updateQty(item.id, item.quantity + 1)">+</button>
                                         </div>
-                                        <button type="button" class="btn btn-ghost btn-xs text-error gap-1" @click="store.removeCartItem(item.id)">
+                                        <button type="button" class="btn btn-ghost btn-xs text-error gap-1" @click="removeItem(item.id)">
                                             <AppIcon name="trash" icon-class="w-3.5 h-3.5" />
                                             Remove
                                         </button>
@@ -867,6 +878,7 @@
             name: 'CheckoutView',
             components: { AppIcon, CartTotals, PromoCodeForm },
             setup() {
+                const route = useRoute();
                 const router = useRouter();
                 const STEP_NAMES = ['address', 'delivery', 'payment', 'review'];
                 function stepFromQuery() {
@@ -965,7 +977,7 @@
                             shipping_address: { ...form.value },
                             billing_address: sameAsBilling.value ? { ...form.value } : { ...billingForm.value },
                         });
-                        if (res.cart) storeState.cart.value = res.cart;
+                        if (res.cart) storeState.syncFromPayload({ cart: res.cart });
                         if (res.shippingOptions) shippingOptions.value = res.shippingOptions;
                         setStep(2);
                     } catch (err) {
@@ -980,7 +992,7 @@
                     submitting.value = true;
                     try {
                         const res = await storeClient.checkoutAction('shipping_method', { option_id: selectedShipping.value });
-                        if (res.cart) storeState.cart.value = res.cart;
+                        if (res.cart) storeState.syncFromPayload({ cart: res.cart });
                         setStep(3);
                     } catch (err) {
                         error.value = err?.message || 'Could not save shipping method';
@@ -994,7 +1006,7 @@
                     submitting.value = true;
                     try {
                         const res = await storeClient.checkoutAction('payment_session', { provider_id: selectedPayment.value });
-                        if (res.cart) storeState.cart.value = res.cart;
+                        if (res.cart) storeState.syncFromPayload({ cart: res.cart });
                         setStep(4);
                     } catch (err) {
                         error.value = err?.message || 'Could not initialize payment';
@@ -1011,7 +1023,7 @@
                             await storeClient.checkoutAction('payment_session', { provider_id: selectedPayment.value });
                         }
                         const res = await storeClient.checkoutAction('complete', {});
-                        if (res.cart) storeState.cart.value = res.cart;
+                        if (res.cart) storeState.syncFromPayload({ cart: res.cart });
                         if (res.order) {
                             storeState.showToast('Order placed!');
                             router.push(`/order/${res.order.id}/confirmed`);

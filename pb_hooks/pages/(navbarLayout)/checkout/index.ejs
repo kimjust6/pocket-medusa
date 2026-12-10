@@ -18,7 +18,7 @@
     data.initialRouteData = {
         type: 'checkout',
         cart: session.cart,
-        shippingOptions: listShippingOptions(session.cart.id),
+        shippingOptions: listShippingOptions(session.cart),
         region: session.region,
         regions: listRegions(),
         customer: session.customer,

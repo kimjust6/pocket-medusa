@@ -38,14 +38,7 @@
             setCookieHeader(api, 'cart_id', cart.id)
             response.redirect('/cart', 303)
         } catch (err) {
-            try {
-                const fresh = getOrCreateCart(null, session.region.id)
-                const cart = addLineItem(fresh.id, variantId, quantity, session.region.id)
-                setCookieHeader(api, 'cart_id', cart.id)
-                response.redirect('/cart', 303)
-            } catch (err2) {
-                response.json(400, { error: err2?.message || 'Unable to add item to cart' })
-            }
+            response.json(400, { error: err?.message || 'Unable to add item to cart' })
         }
     }
 </script>
