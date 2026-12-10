@@ -346,4 +346,65 @@ describe("e-commerce store & medusa helpers", () => {
         assert.equal(accepted.transfer_status, "accepted");
         assert.throws(() => medusa.declineOrderTransfer(order.id, order.transfer_token), /already been accepted/);
     });
+
+    it("applies active price lists, dynamic shipping options, and upfront stock checks", () => {
+        const priceLists = [
+            {
+                id: "pl_vip_sale",
+                type: "sale",
+                status: "active",
+                starts_at: "2020-01-01T00:00:00.000Z",
+                ends_at: "2099-12-31T00:00:00.000Z",
+                customer_group_ids: ["cg_vip"],
+                prices: [{ variant_id: "var_1_1", currency_code: "usd", amount: 12 }],
+            },
+            {
+                id: "pl_expired",
+                type: "sale",
+                status: "active",
+                ends_at: "2020-01-01T00:00:00.000Z",
+                customer_group_ids: [],
+                prices: [{ variant_id: "var_1_1", currency_code: "usd", amount: 5 }],
+            },
+        ];
+
+        const guestList = medusa.listProducts({ region_id: "reg_us" }, { priceLists });
+        const guestProd = guestList.products.find((p) => p.variants.some((v) => v.id === "var_1_1"));
+        const guestVar = guestProd.variants.find((v) => v.id === "var_1_1");
+        assert.notEqual(guestVar.calculated_price.calculated_amount, 12);
+
+        const vipList = medusa.listProducts({ region_id: "reg_us", customer_group_ids: ["cg_vip"] }, { priceLists });
+        const vipProd = vipList.products.find((p) => p.variants.some((v) => v.id === "var_1_1"));
+        const vipVar = vipProd.variants.find((v) => v.id === "var_1_1");
+        assert.equal(vipVar.calculated_price.calculated_amount, 12);
+        assert.equal(vipVar.is_on_sale, true);
+        assert.ok(vipVar.original_price > 12);
+
+        const cart = medusa.getOrCreateCart(null, "reg_us", { priceLists, customer_group_ids: ["cg_vip"] });
+        const updatedCart = medusa.addLineItem(cart.id, "var_1_1", 2, "reg_us", { priceLists, customer_group_ids: ["cg_vip"] });
+        assert.equal(updatedCart.items[0].unit_price, 12);
+        assert.equal(updatedCart.subtotal, 24);
+
+        const shippingOptions = [
+            { id: "so_us_only", name: "US Ground", amount: 7, min_subtotal: 50, service_zone_countries: ["us"], enabled: true },
+            { id: "so_eu_only", name: "EU Courier", amount: 15, min_subtotal: 0, service_zone_countries: ["de"], enabled: true },
+            { id: "so_disabled", name: "Disabled", amount: 1, min_subtotal: 0, service_zone_countries: [], enabled: false },
+        ];
+        medusa.updateCartAddresses(cart.id, {
+            email: "vip@example.com",
+            shipping_address: { first_name: "V", last_name: "P", address_1: "1 Main", city: "NY", postal_code: "10001", country_code: "us" },
+        }, { priceLists, customer_group_ids: ["cg_vip"] });
+        const usOpts = medusa.listShippingOptions(cart.id, { shippingOptions, priceLists, customer_group_ids: ["cg_vip"] });
+        assert.equal(usOpts.length, 1);
+        assert.equal(usOpts[0].id, "so_us_only");
+        assert.equal(usOpts[0].amount, 7);
+
+        // Stock validation prevents overselling when inventory_items has less stock than requested
+        assert.throws(() => {
+            medusa.completeCart(cart.id, null, {
+                shippingOptions,
+                inventoryItems: [{ id: "inv_1", variant_id: "var_1_1", stocked_quantity: 1, reserved_quantity: 0, manage_inventory: true, allow_backorder: false }],
+            });
+        }, /Insufficient stock/);
+    });
 });

@@ -67,8 +67,9 @@ function prepareStoreHomeViewData(api, data) {
     const session = getStoreSession(api);
     const collections = listCollections();
     const categories = listCategories();
-    const featured = listProducts({ limit: 8, region_id: session.region.id });
-    const saleProducts = listProducts({ on_sale: true, limit: 4, region_id: session.region.id });
+    const customerGroupIds = session.customer?.group_ids || [];
+    const featured = listProducts({ limit: 8, region_id: session.region.id, customer_group_ids: customerGroupIds });
+    const saleProducts = listProducts({ on_sale: true, limit: 4, region_id: session.region.id, customer_group_ids: customerGroupIds });
 
     if (data?.metadata) {
         applySectionMeta(data.metadata, {
@@ -142,6 +143,7 @@ function prepareCatalogViewData(api, data, opts = {}) {
         option_values,
         tag,
         region_id: session.region.id,
+        customer_group_ids: session.customer?.group_ids || [],
     });
 
     const titlePrefix = opts.heading || (collection ? `Collection: ${collection}` : currentCategory ? currentCategory.name : category ? `Category: ${category}` : q ? `Search: ${q}` : "Store");
@@ -186,7 +188,10 @@ function prepareCatalogViewData(api, data, opts = {}) {
 
 function prepareProductViewData(api, data, handle) {
     const session = getStoreSession(api);
-    const resolved = getProductByHandle(handle, { region_id: session.region.id });
+    const resolved = getProductByHandle(handle, {
+        region_id: session.region.id,
+        customer_group_ids: session.customer?.group_ids || [],
+    });
     if (!resolved) {
         if (data) {
             data.status = 404;

@@ -16,6 +16,7 @@ const {
     pbListAllProducts,
     pbGetProductById,
     pbSaveProduct,
+    pbSaveProductVariants,
     pbDeleteProduct,
     pbListAllOrders,
     pbGetOrder,
@@ -896,13 +897,54 @@ function receiveAdminReturn(returnId, payload = {}, deps = {}) {
     if (!app) throw new Error("PocketBase app is unavailable");
     const ret = pbListReturns(app).find((r) => r.id === returnId);
     if (!ret) throw new Error("Return not found");
+    const wasReceived = ret.status === "received";
     ret.status = "received";
     ret.received_at = new Date().toISOString();
     if (payload.restock !== undefined) ret.restock = Boolean(payload.restock);
     pbSaveReturn(app, ret);
+
     const order = pbGetOrder(app, ret.order_id);
+    if (!wasReceived && ret.restock) {
+        const orderItems = Array.isArray(order?.items) ? order.items : [];
+        const itemsToRestock = (Array.isArray(ret.items) && ret.items.length > 0) ? ret.items : orderItems;
+        const inventoryItems = pbListInventoryItems(app);
+        for (let i = 0; i < itemsToRestock.length; i++) {
+            const rawItem = itemsToRestock[i] || {};
+            const qty = Number(rawItem.quantity || 0);
+            if (qty <= 0) continue;
+            const matchedOrderItem = rawItem.line_item_id
+                ? orderItems.find((oi) => oi.id === rawItem.line_item_id)
+                : null;
+            const productId = rawItem.product_id || matchedOrderItem?.product_id || "";
+            const variantId = rawItem.variant_id || matchedOrderItem?.variant_id || "";
+            let sku = rawItem.sku || matchedOrderItem?.sku || "";
+
+            if (productId && variantId) {
+                const prod = pbGetProductById(app, productId);
+                const variant = prod?.variants?.find((v) => v.id === variantId);
+                if (variant) {
+                    if (!sku && variant.sku) sku = variant.sku;
+                    if (variant.manage_inventory !== false) {
+                        variant.inventory_quantity = Number(variant.inventory_quantity || 0) + qty;
+                        pbSaveProductVariants(app, prod.id, prod.variants);
+                    }
+                }
+            }
+
+            const invItem = inventoryItems.find((inv) =>
+                (variantId && inv.variant_id === variantId) || (sku && inv.sku === sku)
+            );
+            if (invItem) {
+                invItem.stocked_quantity = Number(invItem.stocked_quantity || 0) + qty;
+                pbSaveInventoryItem(app, invItem);
+            }
+        }
+    }
+
     if (order) {
-        appendOrderEvent(order, `${ret.type}.received`, `${ret.type.toUpperCase()} ${ret.id} received`);
+        appendOrderEvent(order, `${ret.type}.received`, `${ret.type.toUpperCase()} ${ret.id} received`, {
+            restock: !wasReceived && Boolean(ret.restock),
+        });
         pbSaveOrder(app, order);
     }
     return ret;

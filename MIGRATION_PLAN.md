@@ -30,21 +30,14 @@ This document tracks the migration of **`commerce-starter`** (Medusa v2 `@medusa
 - Dynamic `store_tax_regions` lookup in `recalculateCart` (falls back to `0.08` when unconfigured).
 - Support for `fixed`, `buy_get`, and `min_subtotal` promotions in cart totals.
 - Typo-tolerant fuzzy search (edit distance `<= 1`) in `listProducts`.
-- Expanded `tests/admin.test.js` (all 22 tests across `admin.test.js` and `store.test.js` passing).
+- Expanded `tests/admin.test.js` and `tests/store.test.js` (24/24 tests passing).
+- Wired active `store_price_lists` (`sale`/`override`, `starts_at`/`ends_at`, `customer_group_ids`), `store_shipping_options` (with `service_zone_countries` & `min_subtotal`), upfront stock validation, `store_reservations` creation on checkout, and `receiveAdminReturn` restocking.
 
 ---
 
 ## 2. What the Next Changes Should Be (Prioritized)
 
-### Next Change 1: Wire `store_price_lists`, `store_shipping_options` & Inventory Reservations into Storefront & Checkout
-- **Gap**: `store_price_lists` and `store_shipping_options` can be managed in `/admin`, but `pb_hooks/pages/utils/medusa.js` (`priceProductForRegion`, `recalculateCart`, `listShippingOptions`) still uses `(v.base_price_usd || 0) * region.rate` and hardcoded shipping options (`so_standard`, `so_express`). In addition, `completeCart` decrements `variant.inventory_quantity` when `manage_inventory && !allow_backorder`, but does not enforce stock availability upfront, does not create `store_reservations`, and `receiveAdminReturn` in `pb_hooks/pages/utils/admin.js` sets `ret.restock` without actually incrementing inventory.
-- **What to do**:
-  1. In `medusa.js`, resolve active `store_price_lists` (`status === "active"`, within `starts_at`/`ends_at`, matching customer's `group_ids` if set) and apply `sale` / `override` prices per `variant_id` + `currency_code`.
-  2. Expose `original_price` vs `calculated_price` and `is_on_sale` on product variants from active price lists so `ProductCard` and `ProductDetailView` show strike-through sale pricing.
-  3. Read enabled `store_shipping_options` from PocketBase (`pbListShippingOptions`) in `listShippingOptions()` (filtering by `service_zone_countries` when shipping address country is known), falling back to default options if the table is empty.
-  4. Validate available stock before `completeCart` (preventing overselling), record `store_reservations` on checkout, and restock variant / `store_inventory_items` quantities in `receiveAdminReturn(..., { restock: true })`.
-
-### Next Change 2: Real Payment Provider Integration (Stripe & Adyen + Webhooks)
+### Next Change 1: Real Payment Provider Integration (Stripe & Adyen + Webhooks)
 - **Gap**: `api/store/payment-providers` advertises `pp_stripe_stripe` and `pp_adyen_adyen`, and `api/payment-return/index.ejs` exists, but `CheckoutView` (`pb_public/js/app.js`) and `medusa.js` only process `pp_system_default`. Also note `listPaymentProviders` in `medusa.js` currently checks `process?.env?.NEXT_PUBLIC_ADYEN_CLIENT_KEY` (a leftover Next.js env var from `commerce-starter`) instead of `ADYEN_CLIENT_KEY` (from `.env.example`) via a Goja-safe env helper.
 - **What to do**:
   1. Server-side (`medusa.js` / `api/store/checkout`): When `STRIPE_SECRET_KEY` is set, use PocketBase's `$http.send()` to create/update a Stripe PaymentIntent (`https://api.stripe.com/v1/payment_intents`) and return `client_secret` on `payment_session`. Similarly, support Adyen `/sessions` when `ADYEN_API_KEY` + `ADYEN_MERCHANT_ACCOUNT` are set.
@@ -71,11 +64,19 @@ This document tracks the migration of **`commerce-starter`** (Medusa v2 `@medusa
   3. Add a deterministic 50-product demo seed script (matching `seed-demo-products.ts` in `commerce-starter`) so storefront pagination, option facets, and collections can be tested at realistic scale.
 
 ### Next Change 6: Remaining Storefront & Search Parity (`commerce-starter` Extras)
-- **Gap**: `pocket-medusa` already has faceted search (`categories`, `collections`, `labels`, `options`, `on_sale`), `/order/:id/transfer/:token`, `/buy/:items`, `/cart/add`, `/cart/resume/:cartId`, and `/products/:handle/markdown`. Remaining `commerce-starter` storefront features include price-range filtering (`store-refinements/price-range.tsx`), skeleton loading states (`modules/skeletons/`), UI i18n translations (beyond `/api/store/locales`), and optional `/:countryCode/` URL routing.
+- **Gap**: `pocket-medusa` already has faceted search (`categories`, `collections`, `labels`, `options`, `on_sale`), `/order/:id/transfer/:token`, `/buy/:items`, `/cart/add`, `/cart/resume/:cartId`, `/llms.txt`, `/ucp/*`, and `/products/:handle/markdown`. Remaining `commerce-starter` storefront features include:
+  - Price-range filtering (`store-refinements/price-range.tsx` — `price_min` / `price_max`).
+  - Skeleton loading states (`modules/skeletons/`).
+  - Variant-specific image gallery filtering on the Product Detail Page (highlighting/filtering images tied to the selected variant).
+  - Region store policies (`return_window_days`, `free_returns`, `shipping_rate`, `handling_days_min/max`, `transit_days_min/max` in `store_regions.metadata`) editable in `/admin/regions`.
+  - UI i18n translations (beyond `/api/store/locales` + `LocaleSelector`, which currently only switch locale metadata without translating UI copy).
+  - Optional `/:countryCode/` URL routing (currently handled via region selector/cookie).
 - **What to do**:
   1. Add min/max price range filter inputs to `CatalogView` and `listProducts` (`price_min` / `price_max`).
   2. Add DaisyUI `skeleton` placeholders on catalog, product detail, and cart views while async fetches are in flight.
-  3. Wire `STORE_LOCALES` to a lightweight client/SSR translation dictionary if multi-language UI copy is needed, and optionally add `/:countryCode/` middleware if strict URL parity with Next.js `commerce-starter` is required.
+  3. Support variant-linked images in `ProductDetailView` (switching/filtering the gallery when a variant is selected).
+  4. Expose `store_regions.metadata` store policy fields in `/admin/regions` edit modal so shipping/returns policy pages (`shipping.ejs`, `returns.ejs`) can be configured from Admin.
+  5. Wire `STORE_LOCALES` to a lightweight client/SSR translation dictionary if multi-language UI copy is needed, and optionally add `/:countryCode/` middleware if strict URL parity with Next.js `commerce-starter` is required.
 
 ### Next Change 7: Production Hardening, Transactions & Live E2E Tests
 - **Gap**: `tests/admin.test.js` and `tests/store.test.js` test JS helpers with in-memory/mocked state rather than live PocketBase HTTP routes and migrations; checkout and promotion usage updates are not wrapped in SQLite transactions; and some tokens (e.g., `transfer_token`) use `Math.random()`.
@@ -83,6 +84,13 @@ This document tracks the migration of **`commerce-starter`** (Medusa v2 `@medusa
   1. Wrap `completeCart` (inventory deduction, reservation creation, promo `usage_count` increment, order creation, cart deletion) in `$app.runInTransaction(...)`.
   2. Replace `Math.random()` token generation with `$security.randomString(...)` (Goja) / `crypto.randomBytes` (Node), and add idempotency keys on checkout/order completion.
   3. Add an automated PocketBase boot + HTTP smoke test (`tests/e2e-pb.test.js`) that runs migrations on a fresh temp `--dir` and exercises `/api/store/*` and `/api/admin/*`.
+
+### Next Change 8: Standalone Application Cleanup (Decouple from `pocket-blog` & `commerce-starter`)
+- **Gap**: `pocket-medusa` was bootstrapped from `pocket-blog` and still contains legacy non-store migrations/artifacts (`climbing_logs`, `blogposts` migrations `1776990211`–`1782355440`, `pb_hooks/pages/utils/pocket.js`), `AGENTS.md` still references `pocket-blog`, and `package.json` still has `pocket-blog` repository metadata and a `push2` script referencing `my-blog`.
+- **What to do**:
+  1. Remove or archive `climbing_logs` migrations/data and any unused `pocket-blog` helpers in `pocket.js` (or explicitly keep `blogposts` only if used for content-driven commerce).
+  2. Update `AGENTS.md`, `package.json` (`repository`, `keywords`, `scripts`), and `README.md` so `pocket-medusa` is cleanly documented and deployable as a standalone e-commerce application with zero dependency on `commerce-starter/`.
+  3. Verify a clean boot (`rm -rf pb_data && npm run build && npm test && npm run start`) succeeds standalone.
 
 ---
 

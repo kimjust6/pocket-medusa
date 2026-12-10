@@ -426,10 +426,18 @@ function pbGetCustomerByEmail(app, email) {
         last_name: readStr(rec, "last_name"),
         phone: readStr(rec, "phone"),
         addresses: readJson(rec, "addresses", []),
+        group_ids: readJson(rec, "group_ids", []),
         verified: rawVerified === undefined ? true : Boolean(rawVerified),
         verification_token: readStr(rec, "verification_token") || "",
         verification_expires_at: readStr(rec, "verification_expires_at") || "",
     };
+}
+
+function pbGetCustomerById(app, customerId) {
+    if (!customerId) return null;
+    const rec = findOneByField(app, "store_customers", "customer_id", String(customerId).trim());
+    if (!rec) return null;
+    return pbGetCustomerByEmail(app, readStr(rec, "email"));
 }
 
 function pbGetCustomerByVerificationToken(app, token) {
@@ -1098,6 +1106,7 @@ module.exports = {
     pbListAllOrders,
     pbListAllCustomers,
     pbGetCustomerByEmail,
+    pbGetCustomerById,
     pbGetCustomerByVerificationToken,
     pbSaveCustomer,
     pbSaveToken,

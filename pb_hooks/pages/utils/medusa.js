@@ -24,6 +24,7 @@ const {
     pbGetOrder,
     pbListOrdersByEmail,
     pbGetCustomerByEmail,
+    pbGetCustomerById,
     pbGetCustomerByVerificationToken,
     pbSaveCustomer,
     pbSaveToken,
@@ -33,6 +34,11 @@ const {
     pbGetNextOrderDisplayId,
     pbListPromotions,
     pbListTaxRegions,
+    pbListPriceLists,
+    pbListShippingOptions,
+    pbListInventoryItems,
+    pbSaveInventoryItem,
+    pbSaveReservation,
 } = require("./pb_store.js");
 
 function sha256Hex(input) {
@@ -328,21 +334,91 @@ function getProductPrice({ product, variantId }) {
     };
 }
 
-function priceProductForRegion(product, region) {
+function getActivePriceLists(customerGroupIds = [], deps = {}) {
+    const app = getPbApp(deps);
+    const lists = Array.isArray(deps.priceLists)
+        ? deps.priceLists
+        : (app ? pbListPriceLists(app) : []);
+    if (!Array.isArray(lists) || lists.length === 0) return [];
+    const nowMs = deps.now ? new Date(deps.now).getTime() : Date.now();
+    const groupSet = new Set((Array.isArray(customerGroupIds) ? customerGroupIds : []).filter(Boolean));
+    return lists.filter((pl) => {
+        if (!pl || pl.status !== "active") return false;
+        if (pl.starts_at) {
+            const startMs = new Date(pl.starts_at).getTime();
+            if (!Number.isNaN(startMs) && startMs > nowMs) return false;
+        }
+        if (pl.ends_at) {
+            const endMs = new Date(pl.ends_at).getTime();
+            if (!Number.isNaN(endMs) && endMs < nowMs) return false;
+        }
+        const plGroups = Array.isArray(pl.customer_group_ids) ? pl.customer_group_ids.filter(Boolean) : [];
+        if (plGroups.length > 0 && !plGroups.some((gid) => groupSet.has(gid))) {
+            return false;
+        }
+        return true;
+    });
+}
+
+function resolveVariantPricing(variant, region, activePriceLists = []) {
     const rate = region?.rate || 1;
     const currency = region?.currency_code || "usd";
+    const currencyLower = String(currency).toLowerCase();
+    const baseAmount = roundPrice((variant.base_price_usd || 0) * rate, currency);
+    const baseOriginal = roundPrice((variant.base_original_usd || variant.base_price_usd || 0) * rate, currency);
+    let current = baseAmount;
+    let original = baseOriginal;
+
+    if (Array.isArray(activePriceLists) && activePriceLists.length > 0) {
+        let overrideAmount = null;
+        let lowestSaleAmount = null;
+        for (let i = 0; i < activePriceLists.length; i++) {
+            const pl = activePriceLists[i];
+            const prices = Array.isArray(pl.prices) ? pl.prices : [];
+            for (let j = 0; j < prices.length; j++) {
+                const entry = prices[j];
+                if (!entry || entry.variant_id !== variant.id) continue;
+                if (entry.currency_code && String(entry.currency_code).toLowerCase() !== currencyLower) continue;
+                const amt = roundPrice(Number(entry.amount || 0), currency);
+                if (Number.isNaN(amt) || amt < 0) continue;
+                if (pl.type === "override") {
+                    if (overrideAmount === null || amt < overrideAmount) overrideAmount = amt;
+                } else {
+                    if (lowestSaleAmount === null || amt < lowestSaleAmount) lowestSaleAmount = amt;
+                }
+            }
+        }
+        if (overrideAmount !== null) {
+            current = overrideAmount;
+            original = Math.max(baseOriginal, overrideAmount);
+        }
+        if (lowestSaleAmount !== null && lowestSaleAmount < current) {
+            original = Math.max(original, current);
+            current = lowestSaleAmount;
+        }
+    }
+
+    return {
+        calculated_amount: current,
+        original_amount: original,
+        currency_code: currency,
+        is_sale: original > current,
+        percentage_diff: getPercentageDiff(original, current),
+    };
+}
+
+function priceProductForRegion(product, region, opts = {}) {
+    const currency = region?.currency_code || "usd";
+    const activePriceLists = Array.isArray(opts.priceLists) ? opts.priceLists : [];
     const variants = (product.variants || []).map((v) => {
-        const current = roundPrice((v.base_price_usd || 0) * rate, currency);
-        const original = roundPrice((v.base_original_usd || v.base_price_usd || 0) * rate, currency);
+        const calc = resolveVariantPricing(v, region, activePriceLists);
         return {
             ...v,
-            calculated_price: {
-                calculated_amount: current,
-                original_amount: original,
-                currency_code: currency,
-                is_sale: original > current,
-                percentage_diff: getPercentageDiff(original, current),
-            },
+            original_price: calc.original_amount,
+            is_on_sale: calc.is_sale,
+            formatted_price: formatMoney(calc.calculated_amount, currency),
+            formatted_original_price: calc.is_sale ? formatMoney(calc.original_amount, currency) : null,
+            calculated_price: calc,
         };
     });
     const cheapest = variants.reduce((min, v) => {
@@ -395,12 +471,19 @@ function recalculateCart(cart, deps = {}) {
         }
     }
 
+    let customerGroupIds = Array.isArray(deps.customer_group_ids) ? deps.customer_group_ids : [];
+    if (customerGroupIds.length === 0 && cart.customer_id && app) {
+        const cust = pbGetCustomerById(app, cart.customer_id);
+        if (cust && Array.isArray(cust.group_ids)) customerGroupIds = cust.group_ids;
+    }
+    const activePriceLists = getActivePriceLists(customerGroupIds, deps);
+
     let subtotal = 0;
     cart.items = items.map((item) => {
         const prod = productById[item.product_id] || null;
         const variant = prod?.variants?.find((v) => v.id === item.variant_id);
         const unitPrice = variant
-            ? roundPrice((variant.base_price_usd || 0) * region.rate, currency)
+            ? resolveVariantPricing(variant, region, activePriceLists).calculated_amount
             : Number(item.unit_price || 0);
         const total = roundPrice(unitPrice * item.quantity, currency);
         subtotal += total;
@@ -435,10 +518,15 @@ function recalculateCart(cart, deps = {}) {
     let shippingTotal = 0;
     if (cart.shipping_methods && cart.shipping_methods.length > 0) {
         const selected = cart.shipping_methods[0];
-        if (freeShippingPromo || (selected.id === "so_standard" && subtotal - discountTotal >= freeThreshold)) {
+        const minSubUsd = Number(selected.min_subtotal || 0);
+        const selectedThreshold = minSubUsd > 0
+            ? roundPrice(minSubUsd * region.rate, currency)
+            : (selected.id === "so_standard" ? freeThreshold : 0);
+        if (freeShippingPromo || (selectedThreshold > 0 && subtotal - discountTotal >= selectedThreshold)) {
             shippingTotal = 0;
         } else {
-            shippingTotal = roundPrice(selected.base_amount_usd * region.rate, currency);
+            const baseAmt = selected.base_amount_usd ?? selected.amount ?? 0;
+            shippingTotal = roundPrice(baseAmt * region.rate, currency);
         }
     }
 
@@ -569,7 +657,11 @@ function listProducts(query = {}, deps = {}) {
         .filter(Boolean);
 
     const state = getCatalogBackend(deps);
-    let priced = state.products.map((p) => priceProductForRegion(p, region));
+    const customerGroupIds = Array.isArray(query.customer_group_ids)
+        ? query.customer_group_ids
+        : (Array.isArray(deps.customer_group_ids) ? deps.customer_group_ids : []);
+    const activePriceLists = getActivePriceLists(customerGroupIds, deps);
+    let priced = state.products.map((p) => priceProductForRegion(p, region, { priceLists: activePriceLists }));
 
     // Build facets from full catalog before narrowing
     const optionFacets = {};
@@ -718,11 +810,15 @@ function getProductByHandle(handle, query = {}, deps = {}) {
     const state = getCatalogBackend(deps);
     const raw = state.products.find((p) => p.handle === handle || p.id === handle);
     if (!raw) return null;
-    const product = priceProductForRegion(raw, region);
+    const customerGroupIds = Array.isArray(query.customer_group_ids)
+        ? query.customer_group_ids
+        : (Array.isArray(deps.customer_group_ids) ? deps.customer_group_ids : []);
+    const activePriceLists = getActivePriceLists(customerGroupIds, deps);
+    const product = priceProductForRegion(raw, region, { priceLists: activePriceLists });
     const related = state.products
         .filter((p) => p.id !== raw.id && (p.collection_id === raw.collection_id || p.categories?.[0]?.id === raw.categories?.[0]?.id))
         .slice(0, 4)
-        .map((p) => priceProductForRegion(p, region));
+        .map((p) => priceProductForRegion(p, region, { priceLists: activePriceLists }));
     return { product, relatedProducts: related, region };
 }
 
@@ -971,31 +1067,81 @@ function listShippingOptions(cartOrId, deps = {}) {
         ? cartOrId
         : getOrCreateCart(cartOrId, null, deps);
     const region = resolveRegionSync(cart.region_id, deps);
+    const app = getPbApp(deps);
+    const netSubtotal = Math.max(0, Number(cart.subtotal || 0) - Number(cart.discount_total || 0));
+    const hasFreePromo = (cart.promotions || []).some((p) => p.type === "free_shipping");
+
+    const rawOptions = Array.isArray(deps.shippingOptions)
+        ? deps.shippingOptions
+        : (app ? pbListShippingOptions(app) : null);
+
+    if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+        const cc = String(cart.shipping_address?.country_code || "").trim().toLowerCase();
+        const filtered = rawOptions.filter((opt) => {
+            if (!opt || opt.enabled === false) return false;
+            const zones = Array.isArray(opt.service_zone_countries)
+                ? opt.service_zone_countries.map((c) => String(c || "").trim().toLowerCase()).filter(Boolean)
+                : [];
+            if (cc && zones.length > 0 && !zones.includes(cc)) return false;
+            return true;
+        });
+
+        if (filtered.length > 0) {
+            return filtered.map((opt) => {
+                const baseAmountUsd = Number(opt.amount || 0);
+                const converted = roundPrice(baseAmountUsd * region.rate, region.currency_code);
+                const minSubUsd = Number(opt.min_subtotal || 0);
+                const threshold = minSubUsd > 0 ? roundPrice(minSubUsd * region.rate, region.currency_code) : 0;
+                const isFree = hasFreePromo || (threshold > 0 && netSubtotal >= threshold);
+                const amount = isFree ? 0 : converted;
+                return {
+                    id: opt.id,
+                    name: opt.name,
+                    base_amount_usd: baseAmountUsd,
+                    min_subtotal: minSubUsd,
+                    price_type: opt.price_type || "flat",
+                    provider_id: opt.provider_id || "manual_manual",
+                    location_id: opt.location_id || "loc_eu",
+                    service_zone_countries: opt.service_zone_countries || [],
+                    service_zone: { fulfillment_set: { type: "shipping" } },
+                    price_rules: threshold > 0
+                        ? [{ attribute: "item_total", operator: "gte", value: String(threshold) }]
+                        : [],
+                    amount,
+                    formatted_amount: amount === 0 ? "Free" : formatMoney(amount, region.currency_code),
+                };
+            });
+        }
+    }
+
     const stdAmount = roundPrice(10 * region.rate, region.currency_code);
     const expAmount = roundPrice(20 * region.rate, region.currency_code);
     const freeThreshold = cart.free_shipping_threshold ?? roundPrice(FREE_SHIPPING_THRESHOLD * region.rate, region.currency_code);
+    const stdFree = hasFreePromo || cart.free_shipping_remaining === 0;
     return [
         {
             id: "so_standard",
             name: "Standard Shipping (2-3 business days)",
             base_amount_usd: 10,
+            min_subtotal: FREE_SHIPPING_THRESHOLD,
             price_type: "flat",
             service_zone: { fulfillment_set: { type: "shipping" } },
             price_rules: [
                 { attribute: "item_total", operator: "gte", value: String(freeThreshold) },
             ],
-            amount: cart.free_shipping_remaining === 0 ? 0 : stdAmount,
-            formatted_amount: cart.free_shipping_remaining === 0 ? "Free" : formatMoney(stdAmount, region.currency_code),
+            amount: stdFree ? 0 : stdAmount,
+            formatted_amount: stdFree ? "Free" : formatMoney(stdAmount, region.currency_code),
         },
         {
             id: "so_express",
             name: "Express Shipping (1-2 business days)",
             base_amount_usd: 20,
+            min_subtotal: 0,
             price_type: "flat",
             service_zone: { fulfillment_set: { type: "shipping" } },
             price_rules: [],
-            amount: expAmount,
-            formatted_amount: formatMoney(expAmount, region.currency_code),
+            amount: hasFreePromo ? 0 : expAmount,
+            formatted_amount: hasFreePromo ? "Free" : formatMoney(expAmount, region.currency_code),
         },
     ];
 }
@@ -1055,7 +1201,10 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
         throw new Error("Shipping address is required");
     }
     if (!cart.shipping_methods || cart.shipping_methods.length === 0) {
-        addShippingMethod(cart.id, "so_standard", deps);
+        const availableOptions = listShippingOptions(cart, deps);
+        const defaultOpt = availableOptions.find((o) => o.id === "so_standard") || availableOptions[0];
+        if (!defaultOpt) throw new Error("No shipping options available for this address");
+        addShippingMethod(cart.id, defaultOpt.id, deps);
     }
     if (!cart.payment_collection) {
         createPaymentSession(cart.id, "pp_system_default", {}, deps);
@@ -1063,20 +1212,58 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
 
     const refreshed = getOrCreateCart(cart.id, null, deps);
 
-    // Decrement variant inventory when manage_inventory is enabled
+    // 1. Validate available stock upfront before creating order or mutating inventory
     const catalog = getCatalogBackend(deps);
-    (refreshed.items || []).forEach((item) => {
+    const inventoryItems = Array.isArray(deps.inventoryItems)
+        ? deps.inventoryItems
+        : (app ? pbListInventoryItems(app) : []);
+    const matchedItems = [];
+    for (let i = 0; i < (refreshed.items || []).length; i++) {
+        const item = refreshed.items[i];
+        const qty = Number(item.quantity || 0);
         const prod = catalog.products.find((p) => p.id === item.product_id);
         const variant = prod?.variants?.find((v) => v.id === item.variant_id);
+        const invItem = inventoryItems.find((inv) =>
+            (variant?.id && inv.variant_id === variant.id) || (variant?.sku && inv.sku === variant.sku)
+        ) || null;
         if (variant && variant.manage_inventory && !variant.allow_backorder) {
-            variant.inventory_quantity = Math.max(0, Number(variant.inventory_quantity || 0) - item.quantity);
-            if (app) pbSaveProductVariants(app, prod.id, prod.variants);
+            const available = invItem && invItem.manage_inventory && !invItem.allow_backorder
+                ? Math.max(0, Number(invItem.stocked_quantity || 0) - Number(invItem.reserved_quantity || 0))
+                : Number(variant.inventory_quantity || 0);
+            if (available < qty) {
+                throw new Error(`Insufficient stock for ${item.title || variant.title || variant.sku || variant.id} (available: ${Math.max(0, available)}, requested: ${qty})`);
+            }
         }
-    });
+        matchedItems.push({ item, prod, variant, invItem, qty });
+    }
 
     const displayId = app ? pbGetNextOrderDisplayId(app, state.orderCounter) : ++state.orderCounter;
     state.orderCounter = Math.max(state.orderCounter, displayId);
     const orderId = `order_${displayId}`;
+
+    // 2. Decrement variant inventory & record store_reservations
+    for (let i = 0; i < matchedItems.length; i++) {
+        const { item, prod, variant, invItem, qty } = matchedItems[i];
+        if (variant && variant.manage_inventory && !variant.allow_backorder) {
+            variant.inventory_quantity = Math.max(0, Number(variant.inventory_quantity || 0) - qty);
+            if (app && prod) pbSaveProductVariants(app, prod.id, prod.variants);
+        }
+        if (invItem && (!variant || variant.manage_inventory)) {
+            invItem.reserved_quantity = Number(invItem.reserved_quantity || 0) + qty;
+            if (app) {
+                pbSaveInventoryItem(app, invItem);
+                pbSaveReservation(app, {
+                    id: `res_${orderId}_${item.id || variant?.id || i}`,
+                    inventory_item_id: invItem.id,
+                    location_id: invItem.location_id || "loc_eu",
+                    line_item_id: item.id || "",
+                    order_id: orderId,
+                    quantity: qty,
+                    description: `Order #${displayId} (${item.title || variant?.title || variant?.sku || ""})`,
+                });
+            }
+        }
+    }
     const order = {
         id: orderId,
         display_id: displayId,

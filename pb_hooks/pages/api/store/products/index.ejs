@@ -17,6 +17,7 @@
         min_price: params?.min_price || '',
         max_price: params?.max_price || '',
         region_id: params?.region_id || session.region.id,
+        customer_group_ids: session.customer?.group_ids || [],
     }
 
     const payload = listProducts(query)

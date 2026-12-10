@@ -342,7 +342,8 @@ describe("Medusa Admin Portal & Backend Migration", () => {
         const dkCart = medusa.getOrCreateCart(null, "reg_us", { app });
         medusa.addLineItem(dkCart.id, "var_1", 1, "reg_us", { app });
         const dkUpdated = medusa.updateCartAddresses(dkCart.id, { shipping_address: { country_code: "dk" } }, { app });
-        assert.equal(dkUpdated.tax_total, 10);
+        // Active price list ($30 for var_1) applies to dkCart: 30 * 25% = 7.5
+        assert.equal(dkUpdated.tax_total, 7.5);
 
         const sc = admin.saveAdminSalesChannel({ name: "B2B Portal" }, { app });
         assert.equal(admin.listAdminSalesChannels({ app }).length, 1);
@@ -360,5 +361,60 @@ describe("Medusa Admin Portal & Backend Migration", () => {
         // Typo-tolerant search
         const searchRes = medusa.listProducts({ q: "teee" }, { app });
         assert.ok(searchRes.products.length >= 1);
+    });
+
+    it("creates store_reservations on checkout and restocks inventory on return receive", () => {
+        const app = createMockPbApp();
+        const inv = admin.saveAdminInventoryItem({
+            id: "inv_var_1",
+            sku: "TEE-BLK-M",
+            product_id: "prod_1",
+            variant_id: "var_1",
+            location_id: "loc_eu",
+            stocked_quantity: 10,
+            reserved_quantity: 0,
+            manage_inventory: true,
+            allow_backorder: false,
+        }, { app });
+        assert.equal(inv.stocked_quantity, 10);
+
+        const cart = medusa.getOrCreateCart(null, "reg_us", { app });
+        medusa.addLineItem(cart.id, "var_1", 2, "reg_us", { app });
+        medusa.updateCartAddresses(cart.id, {
+            email: "buyer@pocketstore.example",
+            shipping_address: { first_name: "B", last_name: "U", address_1: "10 Main", city: "NYC", postal_code: "10001", country_code: "us" },
+        }, { app });
+
+        const order = medusa.completeCart(cart.id, null, { app });
+        assert.equal(order.status, "completed");
+
+        const reservations = admin.listAdminReservations({ app });
+        assert.equal(reservations.length, 1);
+        assert.equal(reservations[0].order_id, order.id);
+        assert.equal(reservations[0].quantity, 2);
+
+        const invAfterOrder = admin.listAdminInventoryItems({ app }).find((i) => i.id === "inv_var_1");
+        assert.equal(invAfterOrder.reserved_quantity, 2);
+        const prodAfterOrder = admin.listAdminProducts("", { app }).find((p) => p.id === "prod_1");
+        assert.equal(prodAfterOrder.variants[0].inventory_quantity, 0);
+
+        const ret = admin.createAdminReturn({
+            order_id: order.id,
+            type: "return",
+            items: [{ product_id: "prod_1", variant_id: "var_1", quantity: 2 }],
+            refund_amount: 40,
+            restock: true,
+        }, { app });
+        admin.receiveAdminReturn(ret.id, { restock: true }, { app });
+
+        const invAfterRestock = admin.listAdminInventoryItems({ app }).find((i) => i.id === "inv_var_1");
+        assert.equal(invAfterRestock.stocked_quantity, 12);
+        const prodAfterRestock = admin.listAdminProducts("", { app }).find((p) => p.id === "prod_1");
+        assert.equal(prodAfterRestock.variants[0].inventory_quantity, 2);
+
+        // Calling receiveAdminReturn again does not double-restock
+        admin.receiveAdminReturn(ret.id, { restock: true }, { app });
+        const invAfterSecondCall = admin.listAdminInventoryItems({ app }).find((i) => i.id === "inv_var_1");
+        assert.equal(invAfterSecondCall.stocked_quantity, 12);
     });
 });

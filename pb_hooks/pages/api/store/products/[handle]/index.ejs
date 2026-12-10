@@ -4,7 +4,10 @@
 
     const session = getStoreSession(api)
     const handle = String(params?.handle || '').trim()
-    const resolved = getProductByHandle(handle, { region_id: params?.region_id || session.region.id })
+    const resolved = getProductByHandle(handle, {
+        region_id: params?.region_id || session.region.id,
+        customer_group_ids: session.customer?.group_ids || [],
+    })
 
     response.header('Cache-Control', 'no-store')
     if (!resolved) {

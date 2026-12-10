@@ -319,10 +319,17 @@
                 }
 
                 watch(
-                    () => [route.fullPath, storeState.region.value?.id],
+                    () => [route.fullPath, props.mode, storeState.region.value?.id],
                     () => {
-                        if (props.mode === 'category') selectedCategory.value = route.params.handle || '';
-                        if (props.mode === 'collection') selectedCollection.value = route.params.handle || '';
+                        searchQuery.value = String(route.query.q || '');
+                        sortBy.value = String(route.query.sort || 'created_at');
+                        selectedCategory.value = props.mode === 'category' ? String(route.params.handle || '') : String(route.query.category || '');
+                        selectedCollection.value = props.mode === 'collection' ? String(route.params.handle || '') : String(route.query.collection || '');
+                        selectedOption.value = String(route.query.option || '');
+                        selectedTag.value = String(route.query.tag || '');
+                        onSaleOnly.value = route.query.on_sale === 'true';
+                        minPrice.value = String(route.query.min_price || '');
+                        maxPrice.value = String(route.query.max_price || '');
                         loadCatalog(parseInt(route.query.page, 10) || 1);
                     },
                     { immediate: true }
@@ -683,9 +690,9 @@
                                 </div>
 
                                 <div class="flex items-baseline gap-3">
-                                    <span class="text-3xl font-bold text-accent">{{ product.formatted_price }}</span>
-                                    <span v-if="product.formatted_original_price" class="text-lg line-through opacity-50">{{ product.formatted_original_price }}</span>
-                                    <span v-if="product.is_on_sale" class="badge badge-secondary">-{{ product.percentage_diff }}%</span>
+                                    <span class="text-3xl font-bold text-accent">{{ selectedVariant?.formatted_price || product.formatted_price }}</span>
+                                    <span v-if="selectedVariant ? selectedVariant.formatted_original_price : product.formatted_original_price" class="text-lg line-through opacity-50">{{ selectedVariant ? selectedVariant.formatted_original_price : product.formatted_original_price }}</span>
+                                    <span v-if="(selectedVariant ? selectedVariant.is_on_sale : product.is_on_sale) && (selectedVariant ? selectedVariant.calculated_price?.percentage_diff : product.percentage_diff) > 0" class="badge badge-secondary">-{{ selectedVariant ? selectedVariant.calculated_price?.percentage_diff : product.percentage_diff }}%</span>
                                 </div>
 
                                 <p class="text-sm leading-relaxed opacity-85">{{ product.description }}</p>
