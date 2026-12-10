@@ -63,12 +63,9 @@
         <!-- Styles & Preconnects -->
         <link href="<%=asset('/app.css')%>" rel="stylesheet" />
         <%
-            const { buildLayoutContext } = require(`${__hooks}/pages/utils/blog.js`);
-            const { jsonLd, lcpPreload, appConfig } = buildLayoutContext(data);
+            const { buildStoreLayoutContext } = require(`${__hooks}/pages/utils/store.js`);
+            const { jsonLd, appConfig } = buildStoreLayoutContext(data);
         %>
-        <% if (lcpPreload) { %>
-        <link rel="preload" as="image" href="<%= lcpPreload.href %>"<% if (lcpPreload.srcset) { %> imagesrcset="<%= lcpPreload.srcset %>" imagesizes="<%= lcpPreload.sizes %>"<% } %> fetchpriority="high" />
-        <% } %>
         <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
         <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
 

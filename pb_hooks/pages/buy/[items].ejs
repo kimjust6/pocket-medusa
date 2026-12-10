@@ -1,0 +1,17 @@
+<script server>
+    const { parseBuyItemsParam, addLineItem, getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const items = parseBuyItemsParam(params?.items)
+    let cart = getOrCreateCart(null, session.region.id)
+
+    items.forEach((item) => {
+        try {
+            cart = addLineItem(cart.id, item.variant_id, item.quantity, session.region.id)
+        } catch (_) {}
+    })
+
+    setCookieHeader(api, 'cart_id', cart.id)
+    response.redirect('/checkout', 302)
+</script>

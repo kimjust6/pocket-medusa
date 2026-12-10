@@ -1,0 +1,45 @@
+<script server>
+    const { getOrCreateCart, addLineItem, updateCartAddresses, addShippingMethod, createPaymentSession } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    let body = {}
+    try {
+        body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+    } catch (_) {}
+
+    try {
+        let cart = getOrCreateCart(body?.cart_id || null, body?.region_id || session.region.id)
+        if (Array.isArray(body?.line_items)) {
+            body.line_items.forEach((item) => {
+                cart = addLineItem(cart.id, item.variant_id || item.item?.id, item.quantity || 1, cart.region_id)
+            })
+        }
+        if (body?.buyer || body?.shipping_address) {
+            cart = updateCartAddresses(cart.id, {
+                email: body?.buyer?.email || body?.email,
+                shipping_address: body?.shipping_address,
+                billing_address: body?.billing_address || body?.shipping_address,
+            })
+        }
+        if (body?.shipping_option_id) {
+            cart = addShippingMethod(cart.id, body.shipping_option_id)
+        }
+        cart = createPaymentSession(cart.id, 'pp_system_default')
+        response.json(201, {
+            id: cart.id,
+            status: 'ready_for_complete',
+            currency: cart.currency_code.toUpperCase(),
+            totals: {
+                subtotal: cart.subtotal,
+                discount: cart.discount_total,
+                shipping: cart.shipping_total,
+                tax: cart.tax_total,
+                total: cart.total,
+            },
+            cart,
+        })
+    } catch (err) {
+        response.json(400, { error: err?.message || 'Could not create checkout session' })
+    }
+</script>

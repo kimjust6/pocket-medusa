@@ -1,0 +1,22 @@
+<script server>
+    const { prepareProductViewData } = require(`${__hooks}/pages/utils/store.js`)
+    const resolved = prepareProductViewData(api, data, params?.handle)
+</script>
+
+<% if (!resolved) { %>
+    <%- include("pagenotfound.ejs") %>
+<% } else { const product = resolved.product; %>
+    <section class="max-w-6xl mx-auto px-4 md:px-8 py-10 not-prose">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div class="glass-card rounded-2xl overflow-hidden border border-base-content/10">
+                <img src="<%= product.thumbnail %>" alt="<%= product.title %>" class="w-full aspect-square object-cover" />
+            </div>
+            <div class="flex flex-col gap-4">
+                <h1 class="text-3xl font-bold text-base-content"><%= product.title %></h1>
+                <p class="text-base opacity-75"><%= product.subtitle %></p>
+                <div class="text-2xl font-bold text-accent"><%= product.formatted_price %></div>
+                <p class="text-sm opacity-80 leading-relaxed"><%= product.description %></p>
+            </div>
+        </div>
+    </section>
+<% } %>

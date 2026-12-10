@@ -1,0 +1,17 @@
+<script server>
+    const { addLineItem } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const variantId = String(params?.variant_id || '').trim()
+    const quantity = Math.max(1, parseInt(params?.quantity, 10) || 1)
+
+    if (variantId) {
+        try {
+            const cart = addLineItem(session.cartId, variantId, quantity, session.region.id)
+            setCookieHeader(api, 'cart_id', cart.id)
+        } catch (_) {}
+    }
+
+    response.redirect('/cart', 302)
+</script>

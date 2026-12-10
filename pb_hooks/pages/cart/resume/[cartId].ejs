@@ -1,0 +1,10 @@
+<script server>
+    const { getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const cartId = String(params?.cartId || '').trim()
+    const cart = getOrCreateCart(cartId, session.region.id)
+    setCookieHeader(api, 'cart_id', cart.id)
+    response.redirect('/cart', 302)
+</script>

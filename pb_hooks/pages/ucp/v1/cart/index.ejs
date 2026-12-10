@@ -1,0 +1,25 @@
+<script server>
+    const { getOrCreateCart, addLineItem } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        let cart = getOrCreateCart(body?.cart_id || null, body?.region_id || session.region.id)
+        if (Array.isArray(body?.items)) {
+            body.items.forEach((item) => {
+                try {
+                    cart = addLineItem(cart.id, item.variant_id, item.quantity || 1, cart.region_id)
+                } catch (_) {}
+            })
+        }
+        response.json(201, { cart })
+    } else {
+        response.json(200, { cart: session.cart })
+    }
+</script>

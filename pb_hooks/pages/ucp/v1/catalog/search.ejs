@@ -1,0 +1,18 @@
+<script server>
+    const { listProducts } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const res = listProducts({
+        q: params?.q || '',
+        limit: params?.limit || 12,
+        page: params?.page || 1,
+        region_id: params?.region_id || session.region.id,
+    })
+    response.json(200, {
+        items: res.products,
+        count: res.count,
+        page: res.page,
+        total_pages: res.totalPages,
+    })
+</script>

@@ -1,0 +1,32 @@
+<script server>
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { getOrder, listRegions } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { applySectionMeta } = require(`${__hooks}/pages/utils/seo.js`)
+    const { SITE_NAME } = require(`${__hooks}/pages/utils/constants.js`)
+    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+
+    const session = getStoreSession(api)
+    const order = getOrder(String(params?.id || '').trim())
+    if (data?.metadata) {
+        applySectionMeta(data.metadata, {
+            title: `Order Confirmed | ${SITE_NAME}`,
+            ogTitle: `Order Confirmed`,
+            description: `Your order confirmation and summary.`,
+            url: `${getBaseUrl()}/order/${params?.id || ''}/confirmed`,
+            siteName: SITE_NAME,
+        })
+    }
+    data.initialRouteData = {
+        type: 'order-confirmed',
+        order,
+        region: session.region,
+        regions: listRegions(),
+        cart: session.cart,
+        customer: session.customer,
+    }
+</script>
+
+<section class="max-w-4xl mx-auto px-4 md:px-8 py-10 not-prose">
+    <h1 class="text-3xl font-bold mb-4">Order Confirmation</h1>
+    <p class="opacity-70">Loading order details...</p>
+</section>

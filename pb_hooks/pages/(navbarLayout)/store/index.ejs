@@ -1,0 +1,6 @@
+<script server>
+    const { prepareCatalogViewData } = require(`${__hooks}/pages/utils/store.js`)
+    const catalog = prepareCatalogViewData(api, data, { type: 'store', heading: 'All Products', path: '/store' })
+</script>
+
+<%- include("store-ssr.ejs", { heading: catalog.heading, products: catalog.products }) %>

@@ -1,0 +1,24 @@
+<script server>
+    const { applySectionMeta } = require(`${__hooks}/pages/utils/seo.js`)
+    const { SITE_NAME } = require(`${__hooks}/pages/utils/constants.js`)
+    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+
+    if (data?.metadata) {
+        applySectionMeta(data.metadata, {
+            title: `Verify Account | ${SITE_NAME}`,
+            ogTitle: `Verify Account`,
+            description: `Verify your customer account email address.`,
+            url: `${getBaseUrl()}/verify-account`,
+            siteName: SITE_NAME,
+        })
+    }
+    data.initialRouteData = {
+        type: 'verify-account',
+        token: params?.token || '',
+    }
+</script>
+
+<section class="max-w-xl mx-auto px-4 py-12 not-prose">
+    <h1 class="text-3xl font-bold mb-4">Verify Account</h1>
+    <p class="opacity-75">Verifying your account...</p>
+</section>

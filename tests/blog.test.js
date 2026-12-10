@@ -186,6 +186,6 @@ describe("blog format & view-model helpers", () => {
         assert.equal(ctx.lcpPreload.href, "/img.webp?thumb=1000x0");
         assert.equal(ctx.lcpPreload.sizes, "(max-width: 1024px) 100vw, 896px");
         assert.equal(ctx.appConfig.heroCards.length, 2);
-        assert.equal(ctx.appConfig.staticPages.length, 3);
+        assert.equal(ctx.appConfig.staticPages.length, 6);
     });
 });

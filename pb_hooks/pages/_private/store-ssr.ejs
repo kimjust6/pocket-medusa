@@ -1,0 +1,30 @@
+<% const products = (locals.products || []); %>
+<section class="max-w-7xl mx-auto px-4 md:px-8 py-8 not-prose">
+    <% if (locals.heading) { %>
+        <div class="flex items-center justify-between mb-6">
+            <h2 class="text-2xl font-bold text-base-content"><%= locals.heading %></h2>
+            <a href="/store" class="link link-accent text-sm no-underline">View all &rarr;</a>
+        </div>
+    <% } %>
+    <% if (products.length > 0) { %>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <% products.forEach(function(product) { %>
+                <a href="/products/<%= product.handle %>" class="card glass-card border border-base-content/10 hover:border-accent/40 transition-all no-underline group overflow-hidden">
+                    <figure class="aspect-square bg-base-200/50 overflow-hidden">
+                        <img src="<%= product.thumbnail %>" alt="<%= product.title %>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+                    </figure>
+                    <div class="card-body p-4">
+                        <h3 class="card-title text-base font-semibold text-base-content"><%= product.title %></h3>
+                        <p class="text-xs opacity-70 line-clamp-1"><%= product.subtitle %></p>
+                        <div class="flex items-center gap-2 mt-2">
+                            <span class="font-bold text-accent"><%= product.formatted_price %></span>
+                            <% if (product.formatted_original_price) { %>
+                                <span class="text-xs line-through opacity-50"><%= product.formatted_original_price %></span>
+                            <% } %>
+                        </div>
+                    </div>
+                </a>
+            <% }); %>
+        </div>
+    <% } %>
+</section>

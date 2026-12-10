@@ -44,6 +44,36 @@ const STATIC_PAGE_METADATA = {
             siteName: SITE_NAME,
         };
     },
+    shipping: (baseUrl) => {
+        const title = `Shipping & Delivery | ${SITE_NAME}`;
+        return {
+            title,
+            ogTitle: title,
+            description: `Shipping rates, handling times, and delivery windows for ${SITE_NAME}.`,
+            url: `${baseUrl}/shipping`,
+            siteName: SITE_NAME,
+        };
+    },
+    returns: (baseUrl) => {
+        const title = `Returns & Exchanges | ${SITE_NAME}`;
+        return {
+            title,
+            ogTitle: title,
+            description: `30-day return window and exchange policy for ${SITE_NAME}.`,
+            url: `${baseUrl}/returns`,
+            siteName: SITE_NAME,
+        };
+    },
+    contact: (baseUrl) => {
+        const title = `Contact Us | ${SITE_NAME}`;
+        return {
+            title,
+            ogTitle: title,
+            description: `Customer support and order assistance for ${SITE_NAME}.`,
+            url: `${baseUrl}/contact`,
+            siteName: SITE_NAME,
+        };
+    },
 };
 
 /**

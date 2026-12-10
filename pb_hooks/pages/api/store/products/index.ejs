@@ -1,0 +1,24 @@
+<script server>
+    const { listProducts } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const query = {
+        q: params?.q || '',
+        sort: params?.sort || 'created_at',
+        page: params?.page || 1,
+        limit: params?.limit || 12,
+        category: params?.category || '',
+        collection: params?.collection || '',
+        tag: params?.tag || '',
+        on_sale: params?.on_sale || '',
+        option: params?.option || '',
+        min_price: params?.min_price || '',
+        max_price: params?.max_price || '',
+        region_id: params?.region_id || session.region.id,
+    }
+
+    const payload = listProducts(query)
+    response.header('Cache-Control', 'no-store')
+    response.json(200, payload)
+</script>

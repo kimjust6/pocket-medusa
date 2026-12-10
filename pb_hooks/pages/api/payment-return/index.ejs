@@ -1,0 +1,26 @@
+<script server>
+    const { completeCart, getOrder, getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const cartId = String(params?.cart_id || session.cartId || '').trim()
+    const status = String(params?.redirect_status || params?.resultCode || 'succeeded').toLowerCase()
+
+    if (status === 'failed' || status === 'cancelled' || status === 'refused') {
+        response.redirect('/checkout?error=payment_failed', 302)
+    } else {
+        try {
+            const order = completeCart(cartId, session.customer?.email || null)
+            const freshCart = getOrCreateCart(null, session.region.id)
+            setCookieHeader(api, 'cart_id', freshCart.id)
+            response.redirect(`/order/${order.id}/confirmed`, 302)
+        } catch (err) {
+            const existingOrder = params?.order_id ? getOrder(String(params.order_id)) : null
+            if (existingOrder) {
+                response.redirect(`/order/${existingOrder.id}/confirmed`, 302)
+            } else {
+                response.redirect('/checkout?error=payment_incomplete', 302)
+            }
+        }
+    }
+</script>

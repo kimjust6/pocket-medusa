@@ -1,0 +1,42 @@
+<script server>
+    const {
+        getOrder,
+        requestOrderTransfer,
+        acceptOrderTransfer,
+        declineOrderTransfer,
+    } = require(`${__hooks}/pages/utils/medusa.js`)
+
+    const orderId = String(params?.id || '').trim()
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        try {
+            if (body?.action === 'request_transfer') {
+                const result = requestOrderTransfer(orderId, body.email)
+                response.json(200, result)
+            } else if (body?.action === 'accept_transfer') {
+                const order = acceptOrderTransfer(orderId, body.token, body.email)
+                response.json(200, { order })
+            } else if (body?.action === 'decline_transfer') {
+                const order = declineOrderTransfer(orderId, body.token)
+                response.json(200, { order })
+            } else {
+                response.json(400, { error: 'Unknown order action' })
+            }
+        } catch (err) {
+            response.json(400, { error: err?.message || 'Order action failed' })
+        }
+    } else {
+        const order = getOrder(orderId)
+        if (!order) {
+            response.json(404, { error: 'Order not found' })
+        } else {
+            response.json(200, { order })
+        }
+    }
+</script>

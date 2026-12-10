@@ -1,0 +1,13 @@
+<script server>
+    const { getProductByHandle } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const handle = String(params?.handle || params?.id || '').trim()
+    const resolved = getProductByHandle(handle, { region_id: params?.region_id || session.region.id })
+    if (!resolved) {
+        response.json(404, { error: 'Product not found' })
+    } else {
+        response.json(200, { item: resolved.product })
+    }
+</script>

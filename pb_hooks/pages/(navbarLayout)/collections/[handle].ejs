@@ -1,0 +1,12 @@
+<script server>
+    const { prepareCatalogViewData } = require(`${__hooks}/pages/utils/store.js`)
+    const handle = String(params?.handle || '').trim()
+    const catalog = prepareCatalogViewData(api, data, {
+        type: 'collection',
+        collection: handle,
+        heading: handle.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        path: `/collections/${handle}`,
+    })
+</script>
+
+<%- include("store-ssr.ejs", { heading: catalog.heading, products: catalog.products }) %>

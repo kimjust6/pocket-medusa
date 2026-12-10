@@ -1,0 +1,50 @@
+<script server>
+    const {
+        updateCartAddresses,
+        listShippingOptions,
+        addShippingMethod,
+        createPaymentSession,
+        completeCart,
+        getOrCreateCart,
+    } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        const action = String(body?.action || '').trim()
+        try {
+            if (action === 'addresses') {
+                const cart = updateCartAddresses(session.cartId, body)
+                response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
+            } else if (action === 'shipping_method') {
+                const cart = addShippingMethod(session.cartId, body.option_id)
+                response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
+            } else if (action === 'payment_session') {
+                const cart = createPaymentSession(session.cartId, body.provider_id || 'pp_system_default')
+                response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
+            } else if (action === 'complete') {
+                const order = completeCart(session.cartId, session.customer?.email || null)
+                const freshCart = getOrCreateCart(null, session.region.id)
+                setCookieHeader(api, 'cart_id', freshCart.id)
+                response.json(200, { order, cart: freshCart })
+            } else {
+                response.json(400, { error: 'Unknown checkout action' })
+            }
+        } catch (err) {
+            response.json(400, { error: err?.message || 'Checkout action failed' })
+        }
+    } else {
+        response.json(200, {
+            cart: session.cart,
+            shippingOptions: listShippingOptions(session.cart.id),
+            customer: session.customer,
+        })
+    }
+</script>

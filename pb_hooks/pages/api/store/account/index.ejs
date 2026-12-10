@@ -1,0 +1,59 @@
+<script server>
+    const {
+        registerCustomer,
+        loginCustomer,
+        getCustomer,
+        updateCustomer,
+        addCustomerAddress,
+        updateCustomerAddress,
+        deleteCustomerAddress,
+        listCustomerOrders,
+    } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        const action = String(body?.action || '').trim()
+        try {
+            if (action === 'login') {
+                const { token, customer } = loginCustomer(body)
+                setCookieHeader(api, 'customer_token', token)
+                response.json(200, { customer, orders: listCustomerOrders(token) })
+            } else if (action === 'register') {
+                const { token, customer } = registerCustomer(body)
+                setCookieHeader(api, 'customer_token', token)
+                response.json(200, { customer, orders: listCustomerOrders(token) })
+            } else if (action === 'logout') {
+                setCookieHeader(api, 'customer_token', '', 0)
+                response.json(200, { customer: null, orders: [] })
+            } else if (action === 'update_profile') {
+                const customer = updateCustomer(session.customerToken, body)
+                response.json(200, { customer, orders: listCustomerOrders(session.customerToken) })
+            } else if (action === 'add_address') {
+                const customer = addCustomerAddress(session.customerToken, body)
+                response.json(200, { customer, orders: listCustomerOrders(session.customerToken) })
+            } else if (action === 'update_address') {
+                const customer = updateCustomerAddress(session.customerToken, body.address_id, body)
+                response.json(200, { customer, orders: listCustomerOrders(session.customerToken) })
+            } else if (action === 'delete_address') {
+                const customer = deleteCustomerAddress(session.customerToken, body.address_id)
+                response.json(200, { customer, orders: listCustomerOrders(session.customerToken) })
+            } else {
+                response.json(400, { error: 'Unknown account action' })
+            }
+        } catch (err) {
+            response.json(400, { error: err?.message || 'Account action failed' })
+        }
+    } else {
+        const customer = session.customerToken ? getCustomer(session.customerToken) : null
+        const orders = session.customerToken ? listCustomerOrders(session.customerToken) : []
+        response.json(200, { customer, orders })
+    }
+</script>

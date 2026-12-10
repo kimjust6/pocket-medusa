@@ -1,0 +1,29 @@
+<script server>
+    const { getOrCreateCart, updateCartAddresses, addShippingMethod } = require(`${__hooks}/pages/utils/medusa.js`)
+
+    const sessionId = String(params?.id || '').trim()
+    const method = String(request?.method || 'GET').toUpperCase()
+    let body = {}
+    try {
+        body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+    } catch (_) {}
+
+    try {
+        let cart = getOrCreateCart(sessionId)
+        if (method === 'PUT' || method === 'PATCH') {
+            if (body?.buyer || body?.shipping_address) {
+                cart = updateCartAddresses(cart.id, {
+                    email: body?.buyer?.email || body?.email,
+                    shipping_address: body?.shipping_address,
+                    billing_address: body?.billing_address || body?.shipping_address,
+                })
+            }
+            if (body?.shipping_option_id) {
+                cart = addShippingMethod(cart.id, body.shipping_option_id)
+            }
+        }
+        response.json(200, { id: cart.id, status: 'open', cart })
+    } catch (err) {
+        response.json(400, { error: err?.message || 'UCP checkout session error' })
+    }
+</script>

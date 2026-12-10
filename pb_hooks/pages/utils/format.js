@@ -395,6 +395,54 @@ function normalizePostRecord(record, typeOrBool) {
     };
 }
 
+/**
+ * Format an amount in major currency units (Medusa v2 stores amounts in major units).
+ * @param {number} amount
+ * @param {string} [currencyCode='usd']
+ * @param {string} [locale='en-US']
+ * @returns {string}
+ */
+function formatMoney(amount, currencyCode = "usd", locale = "en-US") {
+    const num = Number(amount || 0);
+    const code = String(currencyCode || "usd").toUpperCase();
+    try {
+        return new Intl.NumberFormat(locale, {
+            style: "currency",
+            currency: code,
+            minimumFractionDigits: code === "JPY" ? 0 : 2,
+            maximumFractionDigits: code === "JPY" ? 0 : 2,
+        }).format(num);
+    } catch (_) {
+        return `${code} ${num.toFixed(2)}`;
+    }
+}
+
+/**
+ * Calculate integer percentage discount between original and current price.
+ * @param {number} original
+ * @param {number} current
+ * @returns {number}
+ */
+function getPercentageDiff(original, current) {
+    if (!original || original <= 0 || current >= original) return 0;
+    return Math.round(((original - current) / original) * 100);
+}
+
+function getProductUrl(handle) {
+    const clean = encodeURIComponent(String(handle || "").trim());
+    return `/products/${clean}`;
+}
+
+function getCollectionUrl(handle) {
+    const clean = encodeURIComponent(String(handle || "").trim());
+    return `/collections/${clean}`;
+}
+
+function getCategoryUrl(handle) {
+    const clean = String(handle || "").trim().replace(/^\/+/, "");
+    return `/categories/${clean}`;
+}
+
 module.exports = {
     formatDateTime,
     safeToIsoString,
@@ -414,4 +462,9 @@ module.exports = {
     resolvePostImage,
     resolvePostImageSrcset,
     normalizePostRecord,
+    formatMoney,
+    getPercentageDiff,
+    getProductUrl,
+    getCollectionUrl,
+    getCategoryUrl,
 };

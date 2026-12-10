@@ -1,0 +1,31 @@
+<script server>
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { listRegions, listShippingOptions } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { applySectionMeta } = require(`${__hooks}/pages/utils/seo.js`)
+    const { SITE_NAME } = require(`${__hooks}/pages/utils/constants.js`)
+    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+
+    const session = getStoreSession(api)
+    if (data?.metadata) {
+        applySectionMeta(data.metadata, {
+            title: `Checkout | ${SITE_NAME}`,
+            ogTitle: `Checkout`,
+            description: `Complete your order securely.`,
+            url: `${getBaseUrl()}/checkout`,
+            siteName: SITE_NAME,
+        })
+    }
+    data.initialRouteData = {
+        type: 'checkout',
+        cart: session.cart,
+        shippingOptions: listShippingOptions(session.cart.id),
+        region: session.region,
+        regions: listRegions(),
+        customer: session.customer,
+    }
+</script>
+
+<section class="max-w-5xl mx-auto px-4 md:px-8 py-10 not-prose">
+    <h1 class="text-3xl font-bold mb-6">Checkout</h1>
+    <p class="opacity-70">Loading interactive checkout...</p>
+</section>

@@ -1,0 +1,15 @@
+<script server>
+    const { completeCart } = require(`${__hooks}/pages/utils/medusa.js`)
+
+    const sessionId = String(params?.id || '').trim()
+    try {
+        const order = completeCart(sessionId)
+        response.json(200, {
+            id: sessionId,
+            status: 'completed',
+            order,
+        })
+    } catch (err) {
+        response.json(400, { error: err?.message || 'Could not complete checkout session' })
+    }
+</script>

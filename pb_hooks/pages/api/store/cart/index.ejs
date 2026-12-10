@@ -1,0 +1,47 @@
+<script server>
+    const {
+        getOrCreateCart,
+        addLineItem,
+        updateLineItem,
+        removeLineItem,
+        applyPromoCode,
+        removePromoCode,
+        listShippingOptions,
+    } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        const action = String(body?.action || '').trim()
+        try {
+            let cart = session.cart
+            if (action === 'add') {
+                cart = addLineItem(session.cartId, body.variant_id, body.quantity || 1, session.region.id)
+            } else if (action === 'update') {
+                cart = updateLineItem(session.cartId, body.line_item_id, body.quantity)
+            } else if (action === 'remove') {
+                cart = removeLineItem(session.cartId, body.line_item_id)
+            } else if (action === 'apply_promo') {
+                cart = applyPromoCode(session.cartId, body.code)
+            } else if (action === 'remove_promo') {
+                cart = removePromoCode(session.cartId, body.code)
+            } else {
+                cart = getOrCreateCart(session.cartId, session.region.id)
+            }
+            setCookieHeader(api, 'cart_id', cart.id)
+            response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
+        } catch (err) {
+            response.json(400, { error: err?.message || 'Cart action failed', cart: session.cart })
+        }
+    } else {
+        setCookieHeader(api, 'cart_id', session.cart.id)
+        response.json(200, { cart: session.cart, shippingOptions: listShippingOptions(session.cart.id) })
+    }
+</script>

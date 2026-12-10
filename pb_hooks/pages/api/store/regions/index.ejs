@@ -1,0 +1,23 @@
+<script server>
+    const { listRegions, resolveRegionSync, getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        const code = String(body?.country_code || body?.region_id || params?.region_id || '').trim()
+        const region = resolveRegionSync(code)
+        setCookieHeader(api, 'region_code', region.id)
+        const cart = getOrCreateCart(session.cartId, region.id)
+        setCookieHeader(api, 'cart_id', cart.id)
+        response.json(200, { region, regions: listRegions(), cart })
+    } else {
+        response.json(200, { region: session.region, regions: listRegions() })
+    }
+</script>

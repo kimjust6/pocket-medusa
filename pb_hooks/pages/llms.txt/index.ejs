@@ -1,0 +1,7 @@
+<script server>
+    const { buildLlmsTxt } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+
+    response.header('Content-Type', 'text/plain; charset=utf-8')
+    response.html(200, buildLlmsTxt(getBaseUrl()))
+</script>

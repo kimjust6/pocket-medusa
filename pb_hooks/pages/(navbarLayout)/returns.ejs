@@ -1,0 +1,8 @@
+<script server>
+    const { applyStaticPageMetadata } = require(`${__hooks}/pages/utils/seo.js`)
+    const { STATIC_PAGES } = require(`${__hooks}/pages/utils/constants.js`)
+    applyStaticPageMetadata(data?.metadata, 'returns')
+    data.initialRouteData = { type: 'static', pageKey: 'returns' }
+    const pageData = STATIC_PAGES.returns
+</script>
+<%- include("staticpage.ejs", { pageData }) %>

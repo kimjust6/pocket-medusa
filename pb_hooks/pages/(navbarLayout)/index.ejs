@@ -1,11 +1,7 @@
 <script server>
-    const isHomepage = true
-    const { setMetaFields } = require(`${__hooks}/pages/utils/seo.js`)
-    const { SITE_NAME, AUTHOR_NAME } = require(`${__hooks}/pages/utils/constants.js`)
-    if (data?.metadata) {
-        setMetaFields(data.metadata, ['title', 'og:title', 'twitter:title'], `${SITE_NAME} | ${AUTHOR_NAME}`)
-    }
+    const { prepareStoreHomeViewData } = require(`${__hooks}/pages/utils/store.js`)
+    const homeData = prepareStoreHomeViewData(api, data)
 </script>
 
 <%- include("hero.ejs") %>
-    <%- include("blogcards.ejs", { isHomepage }) %>
+<%- include("store-ssr.ejs", { heading: "Featured Products", products: homeData.featuredProducts }) %>

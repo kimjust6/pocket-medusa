@@ -146,10 +146,100 @@
         return { loading, fetchError, abort, runLoad };
     }
 
+    function createStoreState(storeClient, initialPayload = {}) {
+        const cart = ref(initialPayload?.cart || { items: [], item_count: 0, promotions: [] });
+        const region = ref(initialPayload?.region || { id: 'reg_us', name: 'United States', currency_code: 'usd' });
+        const regions = ref(initialPayload?.regions || []);
+        const customer = ref(initialPayload?.customer || null);
+        const cartDrawerOpen = ref(false);
+        const toast = ref(null);
+        let toastTimer = null;
+
+        function showToast(message, type = 'success') {
+            toast.value = { message, type };
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.value = null;
+            }, 3200);
+        }
+
+        function syncFromPayload(payload) {
+            if (!payload) return;
+            if (payload.cart) cart.value = payload.cart;
+            if (payload.region) region.value = payload.region;
+            if (payload.regions) regions.value = payload.regions;
+            if (payload.customer !== undefined) customer.value = payload.customer;
+        }
+
+        async function addToCart(variantId, quantity = 1) {
+            const res = await storeClient.cartAction('add', { variant_id: variantId, quantity });
+            if (res?.cart) cart.value = res.cart;
+            cartDrawerOpen.value = true;
+            showToast('Added to cart');
+            return res;
+        }
+
+        async function updateCartItem(lineItemId, quantity) {
+            const res = await storeClient.cartAction('update', { line_item_id: lineItemId, quantity });
+            if (res?.cart) cart.value = res.cart;
+            return res;
+        }
+
+        async function removeCartItem(lineItemId) {
+            const res = await storeClient.cartAction('remove', { line_item_id: lineItemId });
+            if (res?.cart) cart.value = res.cart;
+            return res;
+        }
+
+        async function applyPromo(code) {
+            const res = await storeClient.cartAction('apply_promo', { code });
+            if (res?.cart) cart.value = res.cart;
+            showToast(`Promo code ${code.toUpperCase()} applied`);
+            return res;
+        }
+
+        async function removePromo(code) {
+            const res = await storeClient.cartAction('remove_promo', { code });
+            if (res?.cart) cart.value = res.cart;
+            return res;
+        }
+
+        async function switchRegion(regionId) {
+            const res = await storeClient.setRegion(regionId);
+            syncFromPayload(res);
+            showToast(`Switched currency to ${(res?.region?.currency_code || 'USD').toUpperCase()}`);
+            return res;
+        }
+
+        return {
+            cart,
+            region,
+            regions,
+            customer,
+            cartDrawerOpen,
+            toast,
+            showToast,
+            syncFromPayload,
+            addToCart,
+            updateCartItem,
+            removeCartItem,
+            applyPromo,
+            removePromo,
+            switchRegion,
+        };
+    }
+
     global.BlogComposables = {
         useAbortableAsync,
         useRouteLoader,
         useInfiniteScroll,
         useDebouncedSearch,
+    };
+
+    global.StoreComposables = {
+        useAbortableAsync,
+        useRouteLoader,
+        useDebouncedSearch,
+        createStoreState,
     };
 })(typeof window !== 'undefined' ? window : globalThis);

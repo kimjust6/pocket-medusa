@@ -26,8 +26,8 @@ const POCKET_ADMIN_COLLECTION_ADDRESS = "COLLECTION_SCHEDULE_ADDRESS";
 const POCKET_ADMIN_GA_API_SECRET = "SECRET_GA_API_SECRET";
 
 const GA_MEASUREMENT_ID = "G-6P8M4DJNQL";
-const SITE_NAME = "The Justin Blog";
-const SITE_DESCRIPTION = "Keeping a personal record of my mistakes and lessons learned as a developer.";
+const SITE_NAME = "Pocket Store";
+const SITE_DESCRIPTION = "Modern essentials, apparel, and everyday gear powered by PocketPages, Vue.js, and Medusa.";
 const DEFAULT_BASE_URL = "https://myblog.jkim.win";
 const AUTHOR_NAME = "Justin Kim";
 const AUTHOR_SHORT_NAME = "Justin K";
@@ -35,9 +35,32 @@ const AUTHOR_URL = "https://www.jkim.win";
 const TWITTER_HANDLE = "@MatchaLatteTea";
 
 const SITE_NAVIGATION = [
-    { title: "Climbing", url: "/climbing" },
-    { title: "Development", url: "/blog/posts" },
+    { title: "Store", url: "/store" },
+    { title: "Collections", url: "/collections/summer-essentials" },
+    { title: "Search", url: "/search" },
+    { title: "Account", url: "/account" },
 ];
+
+const MEDUSA_BACKEND_URL = (typeof process !== "undefined" && process?.env?.MEDUSA_BACKEND_URL) || "http://localhost:9000";
+const MEDUSA_PUBLISHABLE_KEY = (typeof process !== "undefined" && process?.env?.MEDUSA_PUBLISHABLE_KEY) || "";
+const DEFAULT_REGION_CODE = (typeof process !== "undefined" && process?.env?.DEFAULT_REGION) || "us";
+const FREE_SHIPPING_THRESHOLD = 100;
+
+const DEFAULT_REGION_STORE_POLICIES = {
+    return_window_days: 30,
+    free_returns: true,
+    shipping_rate: 10,
+    handling_days_min: 0,
+    handling_days_max: 1,
+    transit_days_min: 2,
+    transit_days_max: 3,
+};
+
+const STORE_PROMO_CODES = {
+    WELCOME10: { code: "WELCOME10", type: "percentage", value: 10, label: "10% off" },
+    SAVE20: { code: "SAVE20", type: "percentage", value: 20, label: "20% off" },
+    FREESHIP: { code: "FREESHIP", type: "free_shipping", value: 100, label: "Free Shipping" },
+};
 
 const SITE_SOCIALS = [
     { name: "Portfolio", url: "https://www.jkim.win" },
@@ -171,18 +194,18 @@ const IMAGE_SIZES = {
 
 const HERO_CARDS = [
     {
-        href: "/blog/posts",
-        cardClass: "mockup-code text-primary",
-        prefixText: "$",
-        iconName: null,
-        description: "read about the lessons I have learned (from the mistakes I have made).",
+        href: "/store",
+        cardClass: "card text-primary",
+        prefixText: null,
+        iconName: "bag",
+        description: "Browse our full catalog with live filtering, variants, and multi-currency pricing.",
     },
     {
-        href: "/climbing",
+        href: "/collections/summer-essentials",
         cardClass: "card text-secondary",
         prefixText: null,
-        iconName: "mountain",
-        description: "read about my climbing progression, projects, and (hopefully) sends",
+        iconName: "tag",
+        description: "Explore curated seasonal collections, limited runs, and everyday essentials.",
     },
 ];
 
@@ -193,16 +216,65 @@ const STATIC_PAGES = {
         heading: "Frequently Asked Questions",
         sections: [
             {
-                title: "What is this site?",
-                body: "A personal blog and climbing journal by Justin Kim, covering software engineering lessons, PocketBase/PocketPages experiments, and outdoor/indoor climbing logs.",
+                title: "How fast is shipping?",
+                body: "Orders are processed within 0-1 business days and typically arrive in 2-3 business days. Free shipping is available on orders over $100 (or use promo code FREESHIP).",
             },
             {
-                title: "What stack powers it?",
-                body: "Built with PocketBase, PocketPages (EJS + server-side JS hooks), Tailwind CSS, DaisyUI, and progressive Vue 3 SPA navigation.",
+                title: "What is your return policy?",
+                body: "We offer a 30-day return window on all unworn, unwashed items with original tags attached.",
             },
             {
-                title: "Can I subscribe via RSS?",
-                body: "Yes. Use /rss.xml for all posts, /blog/rss.xml for development posts, or /climbing/rss.xml for climbing logs.",
+                title: "Which promo codes are available?",
+                body: "Try WELCOME10 for 10% off, SAVE20 for 20% off, or FREESHIP for complimentary shipping.",
+            },
+        ],
+    },
+    shipping: {
+        path: "/shipping",
+        name: "shipping",
+        heading: "Shipping & Delivery",
+        sections: [
+            {
+                title: "Processing & Handling",
+                body: "All orders are packed and dispatched within 0 to 1 business days from our fulfillment center.",
+            },
+            {
+                title: "Transit Times & Rates",
+                body: "Standard shipping is a flat $10 rate (2-3 business days) and Express shipping is $20 (1-2 business days). Orders over $100 qualify for free standard shipping.",
+            },
+            {
+                title: "International Regions",
+                body: "Switch your region in the footer or navbar to view local currency pricing (USD, EUR, DKK) and regional shipping options.",
+            },
+        ],
+    },
+    returns: {
+        path: "/returns",
+        name: "returns",
+        heading: "Returns & Exchanges",
+        sections: [
+            {
+                title: "30-Day Return Window",
+                body: "You may return any item within 30 days of delivery for a full refund or exchange, provided it is in original, unworn condition.",
+            },
+            {
+                title: "Free Returns",
+                body: "Return shipping is complimentary on eligible orders. Sign in to your account order history to initiate a return or order transfer.",
+            },
+        ],
+    },
+    contact: {
+        path: "/contact",
+        name: "contact",
+        heading: "Contact Us",
+        sections: [
+            {
+                title: "Customer Support",
+                body: "Need help with sizing, an existing order, or an order transfer? Reach out to support@pocketstore.example and we will respond within 1 business day.",
+            },
+            {
+                title: "Order Inquiries",
+                body: "Please include your Order ID (e.g. #1001) when contacting us about shipping updates or returns.",
             },
         ],
     },
@@ -217,11 +289,11 @@ const STATIC_PAGES = {
             },
             {
                 title: "Cookies & Local Storage",
-                body: 'A functional theme preference cookie and localStorage entry ("dark" or "nord") are stored to preserve your selected color theme across visits.',
+                body: 'Functional cookies store your theme preference ("dark" or "nord"), active cart ID, selected region, and customer session.',
             },
             {
-                title: "Third-Party Embeds",
-                body: "Embedded videos use youtube-nocookie.com in privacy-enhanced mode.",
+                title: "Payment & Account Security",
+                body: "We never store raw payment card numbers on our servers. Customer passwords and tokens are handled securely.",
             },
         ],
     },
@@ -231,12 +303,12 @@ const STATIC_PAGES = {
         heading: "Terms of Service",
         sections: [
             {
-                title: "Content & Accuracy",
-                body: "All articles, code snippets, and climbing notes reflect personal experience and are provided as-is without warranty.",
+                title: "Orders & Pricing",
+                body: "All prices are displayed in your selected region currency. We reserve the right to limit quantities or cancel orders in case of pricing errors.",
             },
             {
                 title: "Acceptable Use",
-                body: "You may read, share, and reference public posts with attribution. Automated scraping that degrades site availability is not permitted.",
+                body: "You may browse, purchase, and share product links. Automated scraping that degrades site availability is not permitted.",
             },
         ],
     },
@@ -288,6 +360,12 @@ module.exports = {
     IMAGE_SIZES,
     HERO_CARDS,
     STATIC_PAGES,
+    MEDUSA_BACKEND_URL,
+    MEDUSA_PUBLISHABLE_KEY,
+    DEFAULT_REGION_CODE,
+    FREE_SHIPPING_THRESHOLD,
+    DEFAULT_REGION_STORE_POLICIES,
+    STORE_PROMO_CODES,
     resolvePostType,
     getPostTypeConfig,
 };
