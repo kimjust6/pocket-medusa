@@ -1,0 +1,33 @@
+<% const theme = data?.theme === 'nord' ? 'nord' : 'dark'; %>
+<!doctype html>
+<html lang="en" data-theme="<%= theme %>" class="<%= theme === 'dark' ? 'dark' : '' %>">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Medusa Portal — <%= data.siteName || 'Pocket Store' %></title>
+    <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
+    <link href="<%= asset('/app.css') %>" rel="stylesheet" />
+    <script>
+        (function () {
+            try {
+                var match = document.cookie.match(/(^|;)\s*theme=([^;]+)/);
+                var saved = match ? match[2] : localStorage.getItem('theme');
+                if (saved === 'nord' || saved === 'dark') {
+                    document.documentElement.setAttribute('data-theme', saved);
+                    document.documentElement.classList.toggle('dark', saved === 'dark');
+                }
+            } catch (_) {}
+        })();
+    </script>
+    <script src="/js/vue.runtime.global.prod.js" defer></script>
+    <script src="/js/admin.bundle.min.js?v=1" defer></script>
+</head>
+<body class="bg-base-100 text-base-content min-h-screen">
+    <div id="medusa-admin-app" data-site-name="<%= data.siteName || 'Pocket Store' %>">
+        <div class="min-h-screen flex items-center justify-center">
+            <span class="loading loading-spinner loading-lg text-primary"></span>
+        </div>
+    </div>
+</body>
+</html>

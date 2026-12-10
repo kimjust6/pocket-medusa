@@ -56,8 +56,20 @@ const minified = transformSync(combined, {
 const outPath = path.join(jsDir, 'app.bundle.min.js');
 fs.writeFileSync(outPath, minified.code, 'utf8');
 
+const adminSrc = precompileTemplates(
+    fs.readFileSync(path.join(jsDir, 'admin.js'), 'utf8'),
+    'admin.js'
+);
+const adminMinified = transformSync(adminSrc.output, {
+    loader: 'js',
+    minify: true,
+    target: 'es2020',
+});
+fs.writeFileSync(path.join(jsDir, 'admin.bundle.min.js'), adminMinified.code, 'utf8');
+
 const bundleKb = (Buffer.byteLength(minified.code, 'utf8') / 1024).toFixed(1);
+const adminBundleKb = (Buffer.byteLength(adminMinified.code, 'utf8') / 1024).toFixed(1);
 const runtimeKb = (fs.statSync(runtimeDest).size / 1024).toFixed(1);
 console.log(
-    `Built app.bundle.min.js (${bundleKb} KB, ${componentsSrc.count + appSrc.count} pre-compiled templates) + vue.runtime.global.prod.js (${runtimeKb} KB)`
+    `Built app.bundle.min.js (${bundleKb} KB, ${componentsSrc.count + appSrc.count} templates) + admin.bundle.min.js (${adminBundleKb} KB, ${adminSrc.count} template) + vue.runtime.global.prod.js (${runtimeKb} KB)`
 );

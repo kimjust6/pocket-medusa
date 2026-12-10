@@ -1,7 +1,10 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
   function ensureCollection(def) {
-    const existing = app.findCollectionByNameOrId(def.name);
+    let existing = null;
+    try {
+      existing = app.findCollectionByNameOrId(def.name);
+    } catch (_) {}
     if (existing) return existing;
     const col = new Collection(def);
     app.save(col);
@@ -271,7 +274,10 @@ migrate((app) => {
   }
 }, (app) => {
   ["store_customer_tokens", "store_customers", "store_carts", "store_products", "store_collections", "store_categories", "store_regions"].forEach((name) => {
-    const col = app.findCollectionByNameOrId(name);
+    let col = null;
+    try {
+      col = app.findCollectionByNameOrId(name);
+    } catch (_) {}
     if (col) app.delete(col);
   });
 });

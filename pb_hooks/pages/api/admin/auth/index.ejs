@@ -1,0 +1,36 @@
+<script server>
+    const {
+        ADMIN_COOKIE_NAME,
+        authenticateAdmin,
+        getAdminSession,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+    const { setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    try {
+        if (method === 'GET') {
+            const admin = getAdminSession(api)
+            response.json(200, { authenticated: Boolean(admin), admin: admin || null })
+        } else if (method === 'POST') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const action = String(body?.action || 'login').trim()
+            if (action === 'logout') {
+                setCookieHeader(api, ADMIN_COOKIE_NAME, '', 0, { httpOnly: true })
+                response.json(200, { authenticated: false, admin: null })
+            } else {
+                const { admin, token } = authenticateAdmin(body?.email, body?.password)
+                setCookieHeader(api, ADMIN_COOKIE_NAME, token, 60 * 60 * 24 * 7, { httpOnly: true })
+                response.json(200, { authenticated: true, admin })
+            }
+        } else if (method === 'DELETE') {
+            setCookieHeader(api, ADMIN_COOKIE_NAME, '', 0, { httpOnly: true })
+            response.json(200, { authenticated: false, admin: null })
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 401, { error: err?.message || 'Authentication failed' })
+    }
+</script>

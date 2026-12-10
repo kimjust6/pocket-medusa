@@ -1,0 +1,34 @@
+<script server>
+    const {
+        requireAdmin,
+        listAdminDraftOrders,
+        saveAdminDraftOrder,
+        convertAdminDraftOrder,
+        deleteAdminDraftOrder,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+    try {
+        requireAdmin(api)
+        if (method === 'GET') {
+            response.json(200, { draft_orders: listAdminDraftOrders() })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            if (body?.action === 'convert') {
+                response.json(200, convertAdminDraftOrder(body.id || body.draft_order_id))
+            } else {
+                response.json(200, { draft_order: saveAdminDraftOrder(body) })
+            }
+        } else if (method === 'DELETE') {
+            const query = request?.url?.query || {}
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const id = (typeof query.get === 'function' ? query.get('id') : query.id) || body?.id
+            response.json(200, deleteAdminDraftOrder(id))
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Draft orders request failed' })
+    }
+</script>

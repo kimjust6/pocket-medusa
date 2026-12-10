@@ -1,0 +1,49 @@
+<script server>
+    const {
+        requireAdmin,
+        listAdminInventoryItems,
+        saveAdminInventoryItem,
+        deleteAdminInventoryItem,
+        listAdminReservations,
+        saveAdminReservation,
+        deleteAdminReservation,
+        listAdminStockLocations,
+        saveAdminStockLocation,
+        deleteAdminStockLocation,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+    try {
+        requireAdmin(api)
+        if (method === 'GET') {
+            response.json(200, {
+                inventory_items: listAdminInventoryItems(),
+                reservations: listAdminReservations(),
+                stock_locations: listAdminStockLocations(),
+            })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const resource = body?.resource || 'inventory_item'
+            if (resource === 'reservation') {
+                response.json(200, { reservation: saveAdminReservation(body) })
+            } else if (resource === 'location') {
+                response.json(200, { stock_location: saveAdminStockLocation(body) })
+            } else {
+                response.json(200, { inventory_item: saveAdminInventoryItem(body) })
+            }
+        } else if (method === 'DELETE') {
+            const query = request?.url?.query || {}
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const id = (typeof query.get === 'function' ? query.get('id') : query.id) || body?.id
+            const resource = (typeof query.get === 'function' ? query.get('resource') : query.resource) || body?.resource || 'inventory_item'
+            if (resource === 'reservation') response.json(200, deleteAdminReservation(id))
+            else if (resource === 'location') response.json(200, deleteAdminStockLocation(id))
+            else response.json(200, deleteAdminInventoryItem(id))
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Inventory request failed' })
+    }
+</script>

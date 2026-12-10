@@ -1,0 +1,33 @@
+<script server>
+    const {
+        requireAdmin,
+        listAdminReturns,
+        createAdminReturn,
+        receiveAdminReturn,
+        cancelAdminReturn,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+    try {
+        requireAdmin(api)
+        if (method === 'GET') {
+            const query = request?.url?.query || {}
+            const orderId = typeof query.get === 'function' ? (query.get('order_id') || '') : (query.order_id || '')
+            response.json(200, { returns: listAdminReturns(orderId) })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            if (body?.action === 'receive') {
+                response.json(200, { return_item: receiveAdminReturn(body.id, body) })
+            } else if (body?.action === 'cancel') {
+                response.json(200, { return_item: cancelAdminReturn(body.id) })
+            } else {
+                response.json(200, { return_item: createAdminReturn(body) })
+            }
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Returns request failed' })
+    }
+</script>

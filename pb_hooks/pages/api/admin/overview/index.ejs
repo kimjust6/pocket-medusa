@@ -1,0 +1,10 @@
+<script server>
+    const { requireAdmin, getAdminOverview } = require(`${__hooks}/pages/utils/admin.js`)
+    response.header('Cache-Control', 'no-store')
+    try {
+        requireAdmin(api)
+        response.json(200, getAdminOverview())
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Failed to load overview' })
+    }
+</script>

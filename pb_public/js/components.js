@@ -144,26 +144,6 @@
         `,
     };
 
-    const FreeShippingPopup = {
-        name: 'FreeShippingPopup',
-        components: { FreeShippingNudge },
-        setup() {
-            const store = inject('storeState');
-            const dismissed = ref(false);
-            const show = computed(() => !dismissed.value && (store.cart.value?.item_count || 0) > 0);
-            return { store, dismissed, show };
-        },
-        template: `
-            <div v-if="show" class="fixed bottom-4 right-4 z-30 max-w-xs w-full shadow-xl rounded-xl bg-base-100 border border-base-content/15 p-3">
-                <div class="flex justify-between items-center mb-1.5">
-                    <span class="text-xs font-semibold uppercase tracking-wider opacity-70">Shipping Progress</span>
-                    <button type="button" class="btn btn-ghost btn-xs btn-circle" aria-label="Dismiss" @click="dismissed = true">&times;</button>
-                </div>
-                <FreeShippingNudge :cart="store.cart.value" />
-            </div>
-        `,
-    };
-
     const FreeShippingNudge = {
         name: 'FreeShippingNudge',
         components: { AppIcon },
@@ -190,6 +170,26 @@
                     <span class="opacity-70">{{ progress }}%</span>
                 </div>
                 <progress class="progress progress-accent w-full h-1.5" :value="progress" max="100"></progress>
+            </div>
+        `,
+    };
+
+    const FreeShippingPopup = {
+        name: 'FreeShippingPopup',
+        components: { FreeShippingNudge },
+        setup() {
+            const store = inject('storeState');
+            const dismissed = ref(false);
+            const show = computed(() => !dismissed.value && (store.cart.value?.item_count || 0) > 0);
+            return { store, dismissed, show };
+        },
+        template: `
+            <div v-if="show" class="fixed bottom-4 right-4 z-30 max-w-xs w-full shadow-xl rounded-xl bg-base-100 border border-base-content/15 p-3">
+                <div class="flex justify-between items-center mb-1.5">
+                    <span class="text-xs font-semibold uppercase tracking-wider opacity-70">Shipping Progress</span>
+                    <button type="button" class="btn btn-ghost btn-xs btn-circle" aria-label="Dismiss" @click="dismissed = true">&times;</button>
+                </div>
+                <FreeShippingNudge :cart="store.cart.value" />
             </div>
         `,
     };

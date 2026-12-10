@@ -1,0 +1,31 @@
+<script server>
+    const {
+        requireAdmin,
+        listAdminCustomers,
+        saveAdminCustomer,
+        deleteAdminCustomer,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+    try {
+        requireAdmin(api)
+        if (method === 'GET') {
+            const query = request?.url?.query || {}
+            const q = typeof query.get === 'function' ? (query.get('q') || '') : (query.q || '')
+            response.json(200, { customers: listAdminCustomers({ q }) })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            response.json(200, { customer: saveAdminCustomer(body) })
+        } else if (method === 'DELETE') {
+            const query = request?.url?.query || {}
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const id = (typeof query.get === 'function' ? query.get('id') : query.id) || body?.id
+            response.json(200, deleteAdminCustomer(id))
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Customers request failed' })
+    }
+</script>

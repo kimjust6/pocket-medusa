@@ -1,6 +1,9 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
-  const existing = app.findCollectionByNameOrId("store_orders");
+  let existing = null;
+  try {
+    existing = app.findCollectionByNameOrId("store_orders");
+  } catch (_) {}
   if (existing) return;
 
   const collection = new Collection({
@@ -23,7 +26,10 @@ migrate((app) => {
 
   return app.save(collection);
 }, (app) => {
-  const collection = app.findCollectionByNameOrId("store_orders");
+  let collection = null;
+  try {
+    collection = app.findCollectionByNameOrId("store_orders");
+  } catch (_) {}
   if (collection) {
     return app.delete(collection);
   }

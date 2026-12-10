@@ -1,7 +1,7 @@
 {
-  "name": "justins-blog",
+  "name": "pocket-medusa",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.1.0",
   "scripts": {
     "dev": "node scripts/build-js.mjs && concurrently \"tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify --watch\" \"pocketbase serve --dir=pb_data --dev\"",
     "start": "npm run build && pocketbase serve --dir=pb_data --dev",
@@ -14,13 +14,13 @@
     "login": "npx phio login",
     "update": "pocketbase update",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js pb_public/js/api.js pb_public/js/composables.js pb_public/js/app.js pb_public/js/components.js pb_public/js/app.bundle.min.js pb_public/sw.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js pb_public/js/api.js pb_public/js/composables.js pb_public/js/app.js pb_public/js/admin.js pb_public/js/components.js pb_public/js/app.bundle.min.js pb_public/js/admin.bundle.min.js pb_public/sw.js; do node -c \"$f\" || exit 1; done",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/*.test.js",
     "postinstall": "node scripts/patch-phio.mjs"
   },
-  "description": "Justin's personal blog using PocketPages and DaisyUI.",
+  "description": "Self-contained Medusa Storefront & Admin Portal powered by PocketBase, PocketPages, DaisyUI, and Vue 3.",
   "author": {
     "name": "Justin Kim",
     "github": "kimjust6"

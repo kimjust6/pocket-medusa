@@ -1,7 +1,10 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
   function ensureFields(collectionName, newFields) {
-    const col = app.findCollectionByNameOrId(collectionName);
+    let col = null;
+    try {
+      col = app.findCollectionByNameOrId(collectionName);
+    } catch (_) {}
     if (!col) return;
     let changed = false;
     newFields.forEach((f) => {

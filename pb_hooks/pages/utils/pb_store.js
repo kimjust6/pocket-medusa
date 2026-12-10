@@ -118,6 +118,7 @@ function mapProductRecord(r) {
         weight: readNum(r, "weight", 0),
         type: readJson(r, "type", null),
         dimensions: readJson(r, "dimensions", null),
+        is_published: typeof r.get === "function" ? Boolean(r.get("is_published")) : (r.is_published !== undefined ? Boolean(r.is_published) : true),
         created_at: readStr(r, "created") || new Date().toISOString(),
     };
 }
@@ -130,6 +131,155 @@ function pbListProducts(app) {
     } catch (_) {
         return null;
     }
+}
+
+function pbListAllProducts(app) {
+    try {
+        const rows = app.findRecordsByFilter("store_products", "id != ''", "-created", 500, 0);
+        return (rows || []).map(mapProductRecord);
+    } catch (_) {
+        return [];
+    }
+}
+
+function pbGetProductById(app, productId) {
+    const rec = findOneByField(app, "store_products", "product_id", productId);
+    return rec ? mapProductRecord(rec) : null;
+}
+
+function pbSaveProduct(app, product) {
+    try {
+        let rec = findOneByField(app, "store_products", "product_id", product.id);
+        if (!rec) {
+            const col = app.findCollectionByNameOrId("store_products");
+            if (!col) return false;
+            rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+            rec.set("product_id", product.id);
+        }
+        rec.set("handle", product.handle);
+        rec.set("title", product.title);
+        rec.set("subtitle", product.subtitle || "");
+        rec.set("description", product.description || "");
+        rec.set("thumbnail", product.thumbnail || "");
+        rec.set("images", JSON.stringify(product.images || []));
+        rec.set("collection_id", product.collection_id || "");
+        rec.set("collection", JSON.stringify(product.collection || null));
+        rec.set("categories", JSON.stringify(product.categories || []));
+        rec.set("tags", JSON.stringify(product.tags || []));
+        rec.set("options", JSON.stringify(product.options || []));
+        rec.set("variants", JSON.stringify(product.variants || []));
+        rec.set("material", product.material || "");
+        rec.set("origin_country", product.origin_country || "");
+        rec.set("weight", Number(product.weight || 0));
+        rec.set("is_published", product.is_published !== undefined ? Boolean(product.is_published) : true);
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbDeleteProduct(app, productId) {
+    try {
+        const rec = findOneByField(app, "store_products", "product_id", productId);
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function pbSaveCollection(app, collection) {
+    try {
+        let rec = findOneByField(app, "store_collections", "collection_id", collection.id);
+        if (!rec) {
+            const col = app.findCollectionByNameOrId("store_collections");
+            if (!col) return false;
+            rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+            rec.set("collection_id", collection.id);
+        }
+        rec.set("title", collection.title);
+        rec.set("handle", collection.handle);
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbDeleteCollection(app, collectionId) {
+    try {
+        const rec = findOneByField(app, "store_collections", "collection_id", collectionId);
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function pbSaveCategory(app, category) {
+    try {
+        let rec = findOneByField(app, "store_categories", "category_id", category.id);
+        if (!rec) {
+            const col = app.findCollectionByNameOrId("store_categories");
+            if (!col) return false;
+            rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+            rec.set("category_id", category.id);
+        }
+        rec.set("name", category.name);
+        rec.set("handle", category.handle);
+        rec.set("description", category.description || "");
+        rec.set("parent_category_id", category.parent_category_id || "");
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbDeleteCategory(app, categoryId) {
+    try {
+        const rec = findOneByField(app, "store_categories", "category_id", categoryId);
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function pbSaveRegion(app, region) {
+    try {
+        let rec = findOneByField(app, "store_regions", "region_id", region.id);
+        if (!rec) {
+            const col = app.findCollectionByNameOrId("store_regions");
+            if (!col) return false;
+            rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+            rec.set("region_id", region.id);
+        }
+        rec.set("name", region.name);
+        rec.set("currency_code", String(region.currency_code || "usd").toLowerCase());
+        rec.set("rate", Number(region.rate || 1));
+        rec.set("countries", JSON.stringify(region.countries || []));
+        rec.set("metadata", JSON.stringify(region.metadata || {}));
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbDeleteRegion(app, regionId) {
+    try {
+        const rec = findOneByField(app, "store_regions", "region_id", regionId);
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
 }
 
 function pbGetCart(app, cartId) {
@@ -350,18 +500,596 @@ function pbDeleteToken(app, token) {
     return false;
 }
 
+function pbListAllOrders(app) {
+    try {
+        const rows = app.findRecordsByFilter("store_orders", "id != ''", "-display_id", 500, 0);
+        return (rows || []).map((r) => readJson(r, "payload", null)).filter(Boolean);
+    } catch (_) {
+        return [];
+    }
+}
+
+function pbListAllCustomers(app) {
+    try {
+        const rows = app.findRecordsByFilter("store_customers", "id != ''", "-created", 500, 0);
+        return (rows || []).map((rec) => {
+            const rawVerified = typeof rec.get === "function" ? rec.get("verified") : rec.verified;
+            return {
+                id: readStr(rec, "customer_id"),
+                email: readStr(rec, "email"),
+                first_name: readStr(rec, "first_name"),
+                last_name: readStr(rec, "last_name"),
+                phone: readStr(rec, "phone"),
+                addresses: readJson(rec, "addresses", []),
+                group_ids: readJson(rec, "group_ids", []),
+                metadata: readJson(rec, "metadata", {}),
+                verified: rawVerified === undefined ? true : Boolean(rawVerified),
+                created_at: readStr(rec, "created") || new Date().toISOString(),
+            };
+        });
+    } catch (_) {
+        return [];
+    }
+}
+
+function pbListPromotions(app) {
+    try {
+        const rows = app.findRecordsByFilter("store_promotions", "id != ''", "-created", 200, 0);
+        if (!rows || rows.length === 0) return null;
+        return rows.map((r) => {
+            const rawActive = typeof r.get === "function" ? r.get("active") : r.active;
+            const rawAuto = typeof r.get === "function" ? r.get("is_automatic") : r.is_automatic;
+            const rawTaxInc = typeof r.get === "function" ? r.get("is_tax_inclusive") : r.is_tax_inclusive;
+            return {
+                id: readStr(r, "promo_id"),
+                code: readStr(r, "code").toUpperCase(),
+                type: readStr(r, "type", "percentage"),
+                value: readNum(r, "value", 0),
+                label: readStr(r, "label"),
+                active: rawActive === undefined ? true : Boolean(rawActive),
+                is_automatic: Boolean(rawAuto),
+                campaign_id: readStr(r, "campaign_id") || null,
+                starts_at: readStr(r, "starts_at") || null,
+                ends_at: readStr(r, "ends_at") || null,
+                usage_limit: readNum(r, "usage_limit", 0),
+                used_count: readNum(r, "used_count", 0),
+                min_subtotal: readNum(r, "min_subtotal", 0),
+                target_rules: readJson(r, "target_rules", {}),
+                is_tax_inclusive: Boolean(rawTaxInc),
+            };
+        });
+    } catch (_) {
+        return null;
+    }
+}
+
+function pbSavePromotion(app, promo) {
+    try {
+        const code = String(promo.code || "").trim().toUpperCase();
+        if (!code) return false;
+        let rec = findOneByField(app, "store_promotions", "promo_id", promo.id) || findOneByField(app, "store_promotions", "code", code);
+        if (!rec) {
+            const col = app.findCollectionByNameOrId("store_promotions");
+            if (!col) return false;
+            rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+            rec.set("promo_id", promo.id || `promo_${Date.now()}`);
+        }
+        rec.set("code", code);
+        rec.set("type", promo.type || "percentage");
+        rec.set("value", Number(promo.value || 0));
+        rec.set("label", promo.label || (promo.type === "free_shipping" ? "Free Shipping" : `${Number(promo.value || 0)}% off`));
+        rec.set("active", promo.active !== undefined ? Boolean(promo.active) : true);
+        rec.set("is_automatic", Boolean(promo.is_automatic));
+        rec.set("campaign_id", promo.campaign_id || "");
+        rec.set("starts_at", promo.starts_at || "");
+        rec.set("ends_at", promo.ends_at || "");
+        rec.set("usage_limit", Number(promo.usage_limit || 0));
+        rec.set("used_count", Number(promo.used_count || 0));
+        rec.set("min_subtotal", Number(promo.min_subtotal || 0));
+        rec.set("target_rules", promo.target_rules || {});
+        rec.set("is_tax_inclusive", Boolean(promo.is_tax_inclusive));
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbDeletePromotion(app, promoId) {
+    try {
+        const rec = findOneByField(app, "store_promotions", "promo_id", promoId) || findOneByField(app, "store_promotions", "code", String(promoId || "").toUpperCase());
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function pbListAll(app, colName, mapper, limit = 200) {
+    try {
+        const rows = app.findRecordsByFilter(colName, "id != ''", "", limit, 0);
+        if (!rows) return [];
+        return rows.map(mapper);
+    } catch (_) {
+        return [];
+    }
+}
+
+function pbUpsert(app, colName, idField, idValue, fields) {
+    try {
+        let rec = idValue ? findOneByField(app, colName, idField, idValue) : null;
+        if (!rec) {
+            const col = app.findCollectionByNameOrId(colName);
+            if (!col) return false;
+            rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+            rec.set(idField, idValue);
+        }
+        Object.keys(fields).forEach((k) => {
+            if (fields[k] !== undefined) rec.set(k, fields[k]);
+        });
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbDeleteByField(app, colName, idField, idValue) {
+    try {
+        const rec = findOneByField(app, colName, idField, idValue);
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function pbDeleteCustomer(app, customerId) {
+    return pbDeleteByField(app, "store_customers", "customer_id", customerId);
+}
+
+function pbGetStoreSettings(app) {
+    const rows = pbListAll(app, "store_settings", (r) => ({
+        id: readStr(r, "setting_id", "store_default"),
+        name: readStr(r, "name", "Pocket Store"),
+        default_currency_code: readStr(r, "default_currency_code", "usd"),
+        supported_currencies: readJson(r, "supported_currencies", ["usd", "eur", "dkk"]),
+        default_sales_channel_id: readStr(r, "default_sales_channel_id", "sc_default"),
+        default_region_id: readStr(r, "default_region_id", "reg_us"),
+        default_location_id: readStr(r, "default_location_id", "loc_eu"),
+        metadata: readJson(r, "metadata", {}),
+    }), 10);
+    return rows[0] || null;
+}
+
+function pbSaveStoreSettings(app, s) {
+    return pbUpsert(app, "store_settings", "setting_id", s.id || "store_default", {
+        name: s.name || "Pocket Store",
+        default_currency_code: String(s.default_currency_code || "usd").toLowerCase(),
+        supported_currencies: Array.isArray(s.supported_currencies) ? s.supported_currencies : ["usd", "eur"],
+        default_sales_channel_id: s.default_sales_channel_id || "sc_default",
+        default_region_id: s.default_region_id || "reg_us",
+        default_location_id: s.default_location_id || "loc_eu",
+        metadata: s.metadata || {},
+    });
+}
+
+function pbListSalesChannels(app) {
+    return pbListAll(app, "store_sales_channels", (r) => ({
+        id: readStr(r, "channel_id"),
+        name: readStr(r, "name"),
+        description: readStr(r, "description"),
+        is_disabled: Boolean(typeof r.get === "function" ? r.get("is_disabled") : r.is_disabled),
+    }));
+}
+function pbSaveSalesChannel(app, ch) {
+    return pbUpsert(app, "store_sales_channels", "channel_id", ch.id || `sc_${Date.now()}`, {
+        name: ch.name || "Sales Channel",
+        description: ch.description || "",
+        is_disabled: Boolean(ch.is_disabled),
+    });
+}
+function pbDeleteSalesChannel(app, id) { return pbDeleteByField(app, "store_sales_channels", "channel_id", id); }
+
+function pbListApiKeys(app) {
+    return pbListAll(app, "store_api_keys", (r) => ({
+        id: readStr(r, "key_id"),
+        title: readStr(r, "title"),
+        type: readStr(r, "type", "publishable"),
+        token: readStr(r, "token"),
+        redacted: readStr(r, "redacted"),
+        sales_channel_ids: readJson(r, "sales_channel_ids", []),
+        revoked_at: readStr(r, "revoked_at") || null,
+    }));
+}
+function pbSaveApiKey(app, k) {
+    const token = k.token || `${k.type === "secret" ? "sk_" : "pk_"}pocket_${Math.random().toString(36).slice(2, 12)}`;
+    const redacted = k.redacted || `${token.slice(0, 6)}***${token.slice(-3)}`;
+    return pbUpsert(app, "store_api_keys", "key_id", k.id || `apk_${Date.now()}`, {
+        title: k.title || "API Key",
+        type: k.type || "publishable",
+        token,
+        redacted,
+        sales_channel_ids: Array.isArray(k.sales_channel_ids) ? k.sales_channel_ids : [],
+        revoked_at: k.revoked_at || "",
+    });
+}
+function pbDeleteApiKey(app, id) { return pbDeleteByField(app, "store_api_keys", "key_id", id); }
+
+function pbListTaxRegions(app) {
+    return pbListAll(app, "store_tax_regions", (r) => ({
+        id: readStr(r, "tax_region_id"),
+        country_code: readStr(r, "country_code").toLowerCase(),
+        name: readStr(r, "name"),
+        rate: readNum(r, "rate", 0),
+        provider_id: readStr(r, "provider_id", "tp_system"),
+        is_tax_inclusive: Boolean(typeof r.get === "function" ? r.get("is_tax_inclusive") : r.is_tax_inclusive),
+        overrides: readJson(r, "overrides", []),
+    }));
+}
+function pbSaveTaxRegion(app, tr) {
+    return pbUpsert(app, "store_tax_regions", "tax_region_id", tr.id || `txr_${Date.now()}`, {
+        country_code: String(tr.country_code || "").trim().toLowerCase(),
+        name: tr.name || String(tr.country_code || "").toUpperCase(),
+        rate: Number(tr.rate || 0),
+        provider_id: tr.provider_id || "tp_system",
+        is_tax_inclusive: Boolean(tr.is_tax_inclusive),
+        overrides: Array.isArray(tr.overrides) ? tr.overrides : [],
+    });
+}
+function pbDeleteTaxRegion(app, id) { return pbDeleteByField(app, "store_tax_regions", "tax_region_id", id); }
+
+function pbListStockLocations(app) {
+    return pbListAll(app, "store_stock_locations", (r) => ({
+        id: readStr(r, "location_id"),
+        name: readStr(r, "name"),
+        address: readJson(r, "address", {}),
+        fulfillment_providers: readJson(r, "fulfillment_providers", ["manual_manual"]),
+        sales_channel_ids: readJson(r, "sales_channel_ids", []),
+        metadata: readJson(r, "metadata", {}),
+    }));
+}
+function pbSaveStockLocation(app, loc) {
+    return pbUpsert(app, "store_stock_locations", "location_id", loc.id || `loc_${Date.now()}`, {
+        name: loc.name || "Warehouse",
+        address: loc.address || {},
+        fulfillment_providers: Array.isArray(loc.fulfillment_providers) ? loc.fulfillment_providers : ["manual_manual"],
+        sales_channel_ids: Array.isArray(loc.sales_channel_ids) ? loc.sales_channel_ids : [],
+        metadata: loc.metadata || {},
+    });
+}
+function pbDeleteStockLocation(app, id) { return pbDeleteByField(app, "store_stock_locations", "location_id", id); }
+
+function pbListInventoryItems(app) {
+    return pbListAll(app, "store_inventory_items", (r) => ({
+        id: readStr(r, "inventory_item_id"),
+        sku: readStr(r, "sku"),
+        title: readStr(r, "title"),
+        product_id: readStr(r, "product_id"),
+        variant_id: readStr(r, "variant_id"),
+        location_id: readStr(r, "location_id", "loc_eu"),
+        stocked_quantity: readNum(r, "stocked_quantity", 0),
+        reserved_quantity: readNum(r, "reserved_quantity", 0),
+        incoming_quantity: readNum(r, "incoming_quantity", 0),
+        manage_inventory: typeof r.get === "function" ? r.get("manage_inventory") !== false : r.manage_inventory !== false,
+        allow_backorder: Boolean(typeof r.get === "function" ? r.get("allow_backorder") : r.allow_backorder),
+    }), 500);
+}
+function pbSaveInventoryItem(app, item) {
+    return pbUpsert(app, "store_inventory_items", "inventory_item_id", item.id || `inv_${Date.now()}`, {
+        sku: item.sku || "",
+        title: item.title || "",
+        product_id: item.product_id || "",
+        variant_id: item.variant_id || "",
+        location_id: item.location_id || "loc_eu",
+        stocked_quantity: Number(item.stocked_quantity || 0),
+        reserved_quantity: Number(item.reserved_quantity || 0),
+        incoming_quantity: Number(item.incoming_quantity || 0),
+        manage_inventory: item.manage_inventory !== false,
+        allow_backorder: Boolean(item.allow_backorder),
+    });
+}
+function pbDeleteInventoryItem(app, id) { return pbDeleteByField(app, "store_inventory_items", "inventory_item_id", id); }
+
+function pbListReservations(app) {
+    return pbListAll(app, "store_reservations", (r) => ({
+        id: readStr(r, "reservation_id"),
+        inventory_item_id: readStr(r, "inventory_item_id"),
+        location_id: readStr(r, "location_id"),
+        line_item_id: readStr(r, "line_item_id"),
+        order_id: readStr(r, "order_id"),
+        quantity: readNum(r, "quantity", 0),
+        description: readStr(r, "description"),
+    }), 300);
+}
+function pbSaveReservation(app, res) {
+    return pbUpsert(app, "store_reservations", "reservation_id", res.id || `res_${Date.now()}`, {
+        inventory_item_id: res.inventory_item_id || "",
+        location_id: res.location_id || "loc_eu",
+        line_item_id: res.line_item_id || "",
+        order_id: res.order_id || "",
+        quantity: Number(res.quantity || 0),
+        description: res.description || "",
+    });
+}
+function pbDeleteReservation(app, id) { return pbDeleteByField(app, "store_reservations", "reservation_id", id); }
+
+function pbListShippingProfiles(app) {
+    return pbListAll(app, "store_shipping_profiles", (r) => ({
+        id: readStr(r, "profile_id"),
+        name: readStr(r, "name"),
+        type: readStr(r, "type", "default"),
+    }));
+}
+function pbSaveShippingProfile(app, sp) {
+    return pbUpsert(app, "store_shipping_profiles", "profile_id", sp.id || `sp_${Date.now()}`, {
+        name: sp.name || "Shipping Profile",
+        type: sp.type || "custom",
+    });
+}
+function pbDeleteShippingProfile(app, id) { return pbDeleteByField(app, "store_shipping_profiles", "profile_id", id); }
+
+function pbListShippingOptions(app) {
+    return pbListAll(app, "store_shipping_options", (r) => ({
+        id: readStr(r, "option_id"),
+        name: readStr(r, "name"),
+        location_id: readStr(r, "location_id", "loc_eu"),
+        profile_id: readStr(r, "profile_id", "sp_default"),
+        price_type: readStr(r, "price_type", "flat"),
+        amount: readNum(r, "amount", 0),
+        min_subtotal: readNum(r, "min_subtotal", 0),
+        provider_id: readStr(r, "provider_id", "manual_manual"),
+        service_zone_countries: readJson(r, "service_zone_countries", []),
+        enabled: typeof r.get === "function" ? r.get("enabled") !== false : r.enabled !== false,
+    }));
+}
+function pbSaveShippingOption(app, so) {
+    return pbUpsert(app, "store_shipping_options", "option_id", so.id || `so_${Date.now()}`, {
+        name: so.name || "Shipping",
+        location_id: so.location_id || "loc_eu",
+        profile_id: so.profile_id || "sp_default",
+        price_type: so.price_type || "flat",
+        amount: Number(so.amount || 0),
+        min_subtotal: Number(so.min_subtotal || 0),
+        provider_id: so.provider_id || "manual_manual",
+        service_zone_countries: Array.isArray(so.service_zone_countries) ? so.service_zone_countries : [],
+        enabled: so.enabled !== false,
+    });
+}
+function pbDeleteShippingOption(app, id) { return pbDeleteByField(app, "store_shipping_options", "option_id", id); }
+
+function pbListCustomerGroups(app) {
+    return pbListAll(app, "store_customer_groups", (r) => ({
+        id: readStr(r, "group_id"),
+        name: readStr(r, "name"),
+        customer_ids: readJson(r, "customer_ids", []),
+        metadata: readJson(r, "metadata", {}),
+    }));
+}
+function pbSaveCustomerGroup(app, cg) {
+    return pbUpsert(app, "store_customer_groups", "group_id", cg.id || `cg_${Date.now()}`, {
+        name: cg.name || "Group",
+        customer_ids: Array.isArray(cg.customer_ids) ? cg.customer_ids : [],
+        metadata: cg.metadata || {},
+    });
+}
+function pbDeleteCustomerGroup(app, id) { return pbDeleteByField(app, "store_customer_groups", "group_id", id); }
+
+function pbListPriceLists(app) {
+    return pbListAll(app, "store_price_lists", (r) => ({
+        id: readStr(r, "price_list_id"),
+        title: readStr(r, "title"),
+        description: readStr(r, "description"),
+        type: readStr(r, "type", "sale"),
+        status: readStr(r, "status", "draft"),
+        starts_at: readStr(r, "starts_at") || null,
+        ends_at: readStr(r, "ends_at") || null,
+        customer_group_ids: readJson(r, "customer_group_ids", []),
+        prices: readJson(r, "prices", []),
+    }));
+}
+function pbSavePriceList(app, pl) {
+    return pbUpsert(app, "store_price_lists", "price_list_id", pl.id || `pl_${Date.now()}`, {
+        title: pl.title || "Price List",
+        description: pl.description || "",
+        type: pl.type || "sale",
+        status: pl.status || "draft",
+        starts_at: pl.starts_at || "",
+        ends_at: pl.ends_at || "",
+        customer_group_ids: Array.isArray(pl.customer_group_ids) ? pl.customer_group_ids : [],
+        prices: Array.isArray(pl.prices) ? pl.prices : [],
+    });
+}
+function pbDeletePriceList(app, id) { return pbDeleteByField(app, "store_price_lists", "price_list_id", id); }
+
+function pbListProductTypes(app) {
+    return pbListAll(app, "store_product_types", (r) => ({ id: readStr(r, "type_id"), value: readStr(r, "value") }));
+}
+function pbSaveProductType(app, pt) {
+    return pbUpsert(app, "store_product_types", "type_id", pt.id || `pt_${Date.now()}`, { value: pt.value || "" });
+}
+function pbDeleteProductType(app, id) { return pbDeleteByField(app, "store_product_types", "type_id", id); }
+
+function pbListTags(app) {
+    return pbListAll(app, "store_tags", (r) => ({ id: readStr(r, "tag_id"), value: readStr(r, "value") }));
+}
+function pbSaveTag(app, t) {
+    return pbUpsert(app, "store_tags", "tag_id", t.id || `tag_${Date.now()}`, { value: t.value || "" });
+}
+function pbDeleteTag(app, id) { return pbDeleteByField(app, "store_tags", "tag_id", id); }
+
+function pbListDraftOrders(app) {
+    return pbListAll(app, "store_draft_orders", (r) => ({
+        id: readStr(r, "draft_order_id"),
+        display_id: readNum(r, "display_id", 1),
+        status: readStr(r, "status", "open"),
+        email: readStr(r, "email"),
+        customer_id: readStr(r, "customer_id") || null,
+        region_id: readStr(r, "region_id", "reg_us"),
+        currency_code: readStr(r, "currency_code", "usd"),
+        items: readJson(r, "items", []),
+        shipping_address: readJson(r, "shipping_address", null),
+        billing_address: readJson(r, "billing_address", null),
+        shipping_methods: readJson(r, "shipping_methods", []),
+        promo_codes: readJson(r, "promo_codes", []),
+        total: readNum(r, "total", 0),
+        order_id: readStr(r, "order_id") || null,
+        metadata: readJson(r, "metadata", {}),
+    }));
+}
+function pbSaveDraftOrder(app, d) {
+    return pbUpsert(app, "store_draft_orders", "draft_order_id", d.id || `draft_${Date.now()}`, {
+        display_id: Number(d.display_id || 1001),
+        status: d.status || "open",
+        email: d.email || "",
+        customer_id: d.customer_id || "",
+        region_id: d.region_id || "reg_us",
+        currency_code: d.currency_code || "usd",
+        items: Array.isArray(d.items) ? d.items : [],
+        shipping_address: d.shipping_address || null,
+        billing_address: d.billing_address || null,
+        shipping_methods: Array.isArray(d.shipping_methods) ? d.shipping_methods : [],
+        promo_codes: Array.isArray(d.promo_codes) ? d.promo_codes : [],
+        total: Number(d.total || 0),
+        order_id: d.order_id || "",
+        metadata: d.metadata || {},
+    });
+}
+function pbDeleteDraftOrder(app, id) { return pbDeleteByField(app, "store_draft_orders", "draft_order_id", id); }
+
+function pbListReturns(app) {
+    return pbListAll(app, "store_returns", (r) => ({
+        id: readStr(r, "return_id"),
+        order_id: readStr(r, "order_id"),
+        type: readStr(r, "type", "return"),
+        status: readStr(r, "status", "requested"),
+        items: readJson(r, "items", []),
+        replacement_items: readJson(r, "replacement_items", []),
+        refund_amount: readNum(r, "refund_amount", 0),
+        reason_id: readStr(r, "reason_id") || null,
+        note: readStr(r, "note"),
+        restock: Boolean(typeof r.get === "function" ? r.get("restock") : r.restock),
+        received_at: readStr(r, "received_at") || null,
+    }));
+}
+function pbSaveReturn(app, ret) {
+    return pbUpsert(app, "store_returns", "return_id", ret.id || `ret_${Date.now()}`, {
+        order_id: ret.order_id || "",
+        type: ret.type || "return",
+        status: ret.status || "requested",
+        items: Array.isArray(ret.items) ? ret.items : [],
+        replacement_items: Array.isArray(ret.replacement_items) ? ret.replacement_items : [],
+        refund_amount: Number(ret.refund_amount || 0),
+        reason_id: ret.reason_id || "",
+        note: ret.note || "",
+        restock: Boolean(ret.restock),
+        received_at: ret.received_at || "",
+    });
+}
+function pbDeleteReturn(app, id) { return pbDeleteByField(app, "store_returns", "return_id", id); }
+
+function pbListReturnReasons(app) {
+    return pbListAll(app, "store_return_reasons", (r) => ({
+        id: readStr(r, "reason_id"),
+        value: readStr(r, "value"),
+        label: readStr(r, "label"),
+        description: readStr(r, "description"),
+    }));
+}
+function pbSaveReturnReason(app, rr) {
+    return pbUpsert(app, "store_return_reasons", "reason_id", rr.id || `rr_${Date.now()}`, {
+        value: rr.value || String(rr.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+        label: rr.label || "",
+        description: rr.description || "",
+    });
+}
+function pbDeleteReturnReason(app, id) { return pbDeleteByField(app, "store_return_reasons", "reason_id", id); }
+
+function pbListRefundReasons(app) {
+    return pbListAll(app, "store_refund_reasons", (r) => ({
+        id: readStr(r, "reason_id"),
+        label: readStr(r, "label"),
+        description: readStr(r, "description"),
+    }));
+}
+function pbSaveRefundReason(app, refr) {
+    return pbUpsert(app, "store_refund_reasons", "reason_id", refr.id || `refr_${Date.now()}`, {
+        label: refr.label || "",
+        description: refr.description || "",
+    });
+}
+function pbDeleteRefundReason(app, id) { return pbDeleteByField(app, "store_refund_reasons", "reason_id", id); }
+
+function pbListCampaigns(app) {
+    return pbListAll(app, "store_campaigns", (r) => ({
+        id: readStr(r, "campaign_id"),
+        name: readStr(r, "name"),
+        campaign_identifier: readStr(r, "campaign_identifier"),
+        description: readStr(r, "description"),
+        starts_at: readStr(r, "starts_at") || null,
+        ends_at: readStr(r, "ends_at") || null,
+        budget_type: readStr(r, "budget_type", "usage"),
+        budget_limit: readNum(r, "budget_limit", 0),
+        budget_used: readNum(r, "budget_used", 0),
+        currency_code: readStr(r, "currency_code", "usd"),
+    }));
+}
+function pbSaveCampaign(app, c) {
+    return pbUpsert(app, "store_campaigns", "campaign_id", c.id || `camp_${Date.now()}`, {
+        name: c.name || "Campaign",
+        campaign_identifier: c.campaign_identifier || `camp-${Date.now()}`,
+        description: c.description || "",
+        starts_at: c.starts_at || "",
+        ends_at: c.ends_at || "",
+        budget_type: c.budget_type || "usage",
+        budget_limit: Number(c.budget_limit || 0),
+        budget_used: Number(c.budget_used || 0),
+        currency_code: c.currency_code || "usd",
+    });
+}
+function pbDeleteCampaign(app, id) { return pbDeleteByField(app, "store_campaigns", "campaign_id", id); }
+
+function pbVerifySuperuser(app, email, password) {
+    if (!app || typeof app.findAuthRecordByEmail !== "function") return null;
+    try {
+        const record = app.findAuthRecordByEmail("_superusers", String(email || "").trim().toLowerCase());
+        if (record && typeof record.validatePassword === "function" && record.validatePassword(String(password || ""))) {
+            return {
+                id: typeof record.get === "function" ? record.get("id") : record.id,
+                email: typeof record.get === "function" ? record.get("email") : record.email,
+                role: "superuser",
+            };
+        }
+    } catch (_) {}
+    return null;
+}
+
 module.exports = {
     getPbApp,
     pbListRegions,
     pbListCollections,
     pbListCategories,
     pbListProducts,
+    pbListAllProducts,
+    pbGetProductById,
+    pbSaveProduct,
+    pbDeleteProduct,
+    pbSaveCollection,
+    pbDeleteCollection,
+    pbSaveCategory,
+    pbDeleteCategory,
+    pbSaveRegion,
+    pbDeleteRegion,
     pbGetCart,
     pbSaveCart,
     pbDeleteCart,
     pbSaveOrder,
     pbGetOrder,
     pbListOrdersByEmail,
+    pbListAllOrders,
+    pbListAllCustomers,
     pbGetCustomerByEmail,
     pbGetCustomerByVerificationToken,
     pbSaveCustomer,
@@ -370,4 +1098,62 @@ module.exports = {
     pbDeleteToken,
     pbSaveProductVariants,
     pbGetNextOrderDisplayId,
+    pbListPromotions,
+    pbSavePromotion,
+    pbDeletePromotion,
+    pbDeleteCustomer,
+    pbGetStoreSettings,
+    pbSaveStoreSettings,
+    pbListSalesChannels,
+    pbSaveSalesChannel,
+    pbDeleteSalesChannel,
+    pbListApiKeys,
+    pbSaveApiKey,
+    pbDeleteApiKey,
+    pbListTaxRegions,
+    pbSaveTaxRegion,
+    pbDeleteTaxRegion,
+    pbListStockLocations,
+    pbSaveStockLocation,
+    pbDeleteStockLocation,
+    pbListInventoryItems,
+    pbSaveInventoryItem,
+    pbDeleteInventoryItem,
+    pbListReservations,
+    pbSaveReservation,
+    pbDeleteReservation,
+    pbListShippingProfiles,
+    pbSaveShippingProfile,
+    pbDeleteShippingProfile,
+    pbListShippingOptions,
+    pbSaveShippingOption,
+    pbDeleteShippingOption,
+    pbListCustomerGroups,
+    pbSaveCustomerGroup,
+    pbDeleteCustomerGroup,
+    pbListPriceLists,
+    pbSavePriceList,
+    pbDeletePriceList,
+    pbListProductTypes,
+    pbSaveProductType,
+    pbDeleteProductType,
+    pbListTags,
+    pbSaveTag,
+    pbDeleteTag,
+    pbListDraftOrders,
+    pbSaveDraftOrder,
+    pbDeleteDraftOrder,
+    pbListReturns,
+    pbSaveReturn,
+    pbDeleteReturn,
+    pbListReturnReasons,
+    pbSaveReturnReason,
+    pbDeleteReturnReason,
+    pbListRefundReasons,
+    pbSaveRefundReason,
+    pbDeleteRefundReason,
+    pbListCampaigns,
+    pbSaveCampaign,
+    pbDeleteCampaign,
+    pbVerifySuperuser,
 };

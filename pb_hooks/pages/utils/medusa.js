@@ -30,6 +30,8 @@ const {
     pbDeleteToken,
     pbSaveProductVariants,
     pbGetNextOrderDisplayId,
+    pbListPromotions,
+    pbListTaxRegions,
 } = require("./pb_store.js");
 
 function sha256Hex(input) {
@@ -389,8 +391,14 @@ function recalculateCart(cart, deps = {}) {
     let discountTotal = 0;
     let freeShippingPromo = false;
     (cart.promotions || []).forEach((promo) => {
+        if (promo.min_subtotal && subtotal < Number(promo.min_subtotal)) return;
         if (promo.type === "percentage") {
             discountTotal += roundPrice((subtotal * promo.value) / 100, currency);
+        } else if (promo.type === "fixed") {
+            discountTotal += roundPrice(Number(promo.value || 0) * region.rate, currency);
+        } else if (promo.type === "buy_get" && cart.items.length > 0) {
+            const cheapest = Math.min(...cart.items.map((i) => Number(i.unit_price || 0)));
+            discountTotal += roundPrice(cheapest, currency);
         } else if (promo.type === "free_shipping") {
             freeShippingPromo = true;
         }
@@ -408,8 +416,23 @@ function recalculateCart(cart, deps = {}) {
         }
     }
 
+    let taxRate = 0.08;
+    const app = getPbApp(deps);
+    if (app) {
+        const taxRegions = pbListTaxRegions(app);
+        if (Array.isArray(taxRegions) && taxRegions.length > 0) {
+            const cc = String(
+                cart.shipping_address?.country_code ||
+                region.countries?.[0]?.iso_2 ||
+                ""
+            ).toLowerCase();
+            const match = taxRegions.find((tr) => tr.country_code === cc);
+            if (match) taxRate = Number(match.rate || 0) / 100;
+        }
+    }
+
     const taxable = Math.max(0, subtotal - discountTotal);
-    const taxTotal = roundPrice(taxable * 0.08, currency);
+    const taxTotal = roundPrice(taxable * taxRate, currency);
     const total = roundPrice(taxable + shippingTotal + taxTotal, currency);
 
     cart.region_id = region.id;
@@ -557,6 +580,20 @@ function listProducts(query = {}, deps = {}) {
     };
 
     if (q) {
+        const editDistOne = (a, b) => {
+            if (Math.abs(a.length - b.length) > 1) return false;
+            let i = 0; let j = 0; let diffs = 0;
+            while (i < a.length && j < b.length) {
+                if (a[i] === b[j]) { i++; j++; }
+                else {
+                    if (++diffs > 1) return false;
+                    if (a.length > b.length) i++;
+                    else if (b.length > a.length) j++;
+                    else { i++; j++; }
+                }
+            }
+            return diffs + (a.length - i) + (b.length - j) <= 1;
+        };
         priced = priced.filter((p) => {
             const hay = [
                 p.title,
@@ -569,7 +606,12 @@ function listProducts(query = {}, deps = {}) {
                 .filter(Boolean)
                 .join(" ")
                 .toLowerCase();
-            return hay.includes(q);
+            if (hay.includes(q)) return true;
+            if (q.length >= 4) {
+                const words = hay.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+                return words.some((w) => editDistOne(w, q));
+            }
+            return false;
         });
     }
 
@@ -803,10 +845,23 @@ function removeLineItem(cartId, lineItemId, deps = {}) {
     return saveCartState(cart, deps);
 }
 
+function findActivePromo(code, deps = {}) {
+    const clean = String(code || "").trim().toUpperCase();
+    if (!clean) return null;
+    const app = getPbApp(deps);
+    if (app) {
+        const dbPromos = pbListPromotions(app);
+        if (Array.isArray(dbPromos)) {
+            const match = dbPromos.find((p) => p.code === clean && p.active);
+            return match || null;
+        }
+    }
+    return STORE_PROMO_CODES[clean] || null;
+}
+
 function applyPromoCode(cartId, code, deps = {}) {
     const cart = getOrCreateCart(cartId, null, deps);
-    const clean = String(code || "").trim().toUpperCase();
-    const promo = STORE_PROMO_CODES[clean];
+    const promo = findActivePromo(code, deps);
     if (!promo) {
         throw new Error("Invalid promotion code");
     }
@@ -827,8 +882,7 @@ function applyPromotions(cartId, codes = [], deps = {}) {
     const cart = getOrCreateCart(cartId, null, deps);
     const nextPromos = [];
     (codes || []).forEach((code) => {
-        const clean = String(code || "").trim().toUpperCase();
-        const promo = STORE_PROMO_CODES[clean];
+        const promo = findActivePromo(code, deps);
         if (promo && !nextPromos.some((p) => p.code === promo.code)) {
             nextPromos.push(promo);
         }

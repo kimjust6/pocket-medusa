@@ -1,0 +1,87 @@
+<script server>
+    const {
+        requireAdmin,
+        getAdminStoreSettings,
+        saveAdminStoreSettings,
+        listAdminSalesChannels,
+        saveAdminSalesChannel,
+        deleteAdminSalesChannel,
+        listAdminApiKeys,
+        saveAdminApiKey,
+        deleteAdminApiKey,
+        listAdminTaxRegions,
+        saveAdminTaxRegion,
+        deleteAdminTaxRegion,
+        listAdminShippingProfiles,
+        saveAdminShippingProfile,
+        deleteAdminShippingProfile,
+        listAdminShippingOptions,
+        saveAdminShippingOption,
+        deleteAdminShippingOption,
+        listAdminReturnReasons,
+        saveAdminReturnReason,
+        deleteAdminReturnReason,
+        listAdminRefundReasons,
+        saveAdminRefundReason,
+        deleteAdminRefundReason,
+        listAdminProductTypes,
+        saveAdminProductType,
+        deleteAdminProductType,
+        listAdminTags,
+        saveAdminTag,
+        deleteAdminTag,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+    try {
+        requireAdmin(api)
+        if (method === 'GET') {
+            response.json(200, {
+                store: getAdminStoreSettings(),
+                sales_channels: listAdminSalesChannels(),
+                api_keys: listAdminApiKeys(),
+                tax_regions: listAdminTaxRegions(),
+                shipping_profiles: listAdminShippingProfiles(),
+                shipping_options: listAdminShippingOptions(),
+                return_reasons: listAdminReturnReasons(),
+                refund_reasons: listAdminRefundReasons(),
+                product_types: listAdminProductTypes(),
+                tags: listAdminTags(),
+            })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const r = body?.resource || 'store'
+            if (r === 'store') response.json(200, { store: saveAdminStoreSettings(body) })
+            else if (r === 'sales_channel') response.json(200, { sales_channel: saveAdminSalesChannel(body) })
+            else if (r === 'api_key') response.json(200, { api_key: saveAdminApiKey(body) })
+            else if (r === 'tax_region') response.json(200, { tax_region: saveAdminTaxRegion(body) })
+            else if (r === 'shipping_profile') response.json(200, { shipping_profile: saveAdminShippingProfile(body) })
+            else if (r === 'shipping_option') response.json(200, { shipping_option: saveAdminShippingOption(body) })
+            else if (r === 'return_reason') response.json(200, { return_reason: saveAdminReturnReason(body) })
+            else if (r === 'refund_reason') response.json(200, { refund_reason: saveAdminRefundReason(body) })
+            else if (r === 'product_type') response.json(200, { product_type: saveAdminProductType(body) })
+            else if (r === 'tag') response.json(200, { tag: saveAdminTag(body) })
+            else response.json(400, { error: 'Unknown settings resource' })
+        } else if (method === 'DELETE') {
+            const query = request?.url?.query || {}
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const r = (typeof query.get === 'function' ? query.get('resource') : query.resource) || body?.resource
+            const id = (typeof query.get === 'function' ? query.get('id') : query.id) || body?.id
+            if (r === 'sales_channel') response.json(200, deleteAdminSalesChannel(id))
+            else if (r === 'api_key') response.json(200, deleteAdminApiKey(id))
+            else if (r === 'tax_region') response.json(200, deleteAdminTaxRegion(id))
+            else if (r === 'shipping_profile') response.json(200, deleteAdminShippingProfile(id))
+            else if (r === 'shipping_option') response.json(200, deleteAdminShippingOption(id))
+            else if (r === 'return_reason') response.json(200, deleteAdminReturnReason(id))
+            else if (r === 'refund_reason') response.json(200, deleteAdminRefundReason(id))
+            else if (r === 'product_type') response.json(200, deleteAdminProductType(id))
+            else if (r === 'tag') response.json(200, deleteAdminTag(id))
+            else response.json(400, { error: 'Unknown settings resource' })
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Settings request failed' })
+    }
+</script>

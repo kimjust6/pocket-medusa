@@ -1,59 +1,23 @@
-# Justin's Blog
+# Pocket Medusa
 
-A personal blog application built with **PocketPages** (PocketBase), styled with **DaisyUI** and **Tailwind CSS**.
+Self-contained e-commerce storefront and Medusa Admin Portal running from a single PocketBase + PocketPages project.
 
-## Features
-
-*   **PocketPages Backend**: fast and simple backend with PocketBase.
-*   **Modern UI**: Clean, responsive design using [DaisyUI](https://daisyui.com/) and [Tailwind CSS](https://tailwindcss.com/).
-*   **Server-Side Rendering**: Fast pages using EJS templates.
-*   **Zen Mode**: A dedicated minimalist page.
-*   **Custom Integrations**: Includes Zendesk and Discord webhook integrations.
-
-## Prerequisites
-
-*   [Node.js](https://nodejs.org/) (Latest LTS)
-*   [PocketBase](https://pocketbase.io/)
-
-## Installation
-
-1.  Clone the repository:
-    ```bash
-    git clone https://github.com/kimjust6/pocket-blog.git
-    cd pocket-blog
-    ```
-
-2.  Install dependencies:
-    ```bash
-    npm install
-    ```
-
-## Usage
-
-### Development
-
-Run PocketBase and Tailwind watcher concurrently:
+## Running Locally
 
 ```bash
+npm install
 npm run dev
 ```
 
-### Deployment
+- **Storefront**: `http://localhost:8090/`
+- **Medusa Admin Portal**: `http://localhost:8090/admin` (also accessible at `/app`)
+- **PocketBase Superuser UI**: `http://localhost:8090/_/`
 
-Deploy to Pockethost:
+Sign in to `/admin` using your PocketBase superuser account (or set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`).
 
-```bash
-npm run push
-```
+## Scripts
 
-## Project Structure
-
-*   `pb_hooks/`: Server-side logic and pages.
-    *   `pages/`: Route handlers (EJS).
-        *   `(navbarLayout)/`: Main pages with navigation.
-        *   `_private/`: Partials and internal logic.
-*   `pb_data/`: Database files.
-
-## Author
-
-**Justin Kim**
+- `npm run dev` — Build JS bundles and run Tailwind CSS watcher + PocketBase dev server
+- `npm run build` — Build minified CSS and pre-compiled Vue JS bundles (`app.bundle.min.js`, `admin.bundle.min.js`)
+- `npm run check` — Syntax-check all backend hooks, utils, and frontend scripts
+- `npm test` — Run unit and integration tests (`node --test tests/*.test.js`)

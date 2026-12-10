@@ -1,0 +1,35 @@
+<script server>
+    const {
+        requireAdmin,
+        listAdminOrders,
+        getAdminOrder,
+        updateAdminOrder,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    try {
+        requireAdmin(api)
+        if (method === 'GET') {
+            const url = request?.url || {}
+            const query = url?.query || {}
+            const id = typeof query.get === 'function' ? (query.get('id') || '') : (query.id || '')
+            if (id) {
+                response.json(200, { order: getAdminOrder(id) })
+                return
+            }
+            const q = typeof query.get === 'function' ? (query.get('q') || '') : (query.q || '')
+            const status = typeof query.get === 'function' ? (query.get('status') || '') : (query.status || '')
+            response.json(200, { orders: listAdminOrders({ q, status }) })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const order = updateAdminOrder(body?.id || body?.order_id, body)
+            response.json(200, { order })
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Orders request failed' })
+    }
+</script>
