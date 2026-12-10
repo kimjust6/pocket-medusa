@@ -624,6 +624,4 @@
         StaticPageView,
         NotFoundView,
     };
-
-    global.BlogComponents = global.StoreComponents;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -9,6 +9,23 @@ const {
 const { formatMoney, getPercentageDiff } = require("./format.js");
 const { getHttpJson } = require("./http.js");
 const { getConfigValue } = require("./pocket.js");
+const {
+    getPbApp,
+    pbListRegions,
+    pbListCollections,
+    pbListCategories,
+    pbListProducts,
+    pbGetCart,
+    pbSaveCart,
+    pbDeleteCart,
+    pbSaveOrder,
+    pbGetOrder,
+    pbListOrdersByEmail,
+    pbGetCustomerByEmail,
+    pbSaveCustomer,
+    pbSaveToken,
+    pbGetEmailByToken,
+} = require("./pb_store.js");
 
 const DEMO_IMAGES = [
     "https://medusa-public-images.s3.eu-west-1.amazonaws.com/tee-black-front.png",
@@ -341,7 +358,24 @@ function medusaFetch(path, options = {}, deps = {}) {
     return null;
 }
 
+function getCatalogBackend(deps = {}) {
+    const app = getPbApp(deps);
+    const fallback = getDemoState();
+    if (!app) return fallback;
+    return {
+        products: pbListProducts(app) || fallback.products,
+        regions: pbListRegions(app) || fallback.regions,
+        categories: pbListCategories(app) || fallback.categories,
+        collections: pbListCollections(app) || fallback.collections,
+    };
+}
+
 function listRegions(deps = {}) {
+    const app = getPbApp(deps);
+    if (app) {
+        const pb = pbListRegions(app);
+        if (pb && pb.length > 0) return pb;
+    }
     const remote = medusaFetch("/store/regions", {}, deps);
     if (remote && Array.isArray(remote.regions) && remote.regions.length > 0) {
         return remote.regions;
@@ -350,6 +384,11 @@ function listRegions(deps = {}) {
 }
 
 function listCollections(deps = {}) {
+    const app = getPbApp(deps);
+    if (app) {
+        const pb = pbListCollections(app);
+        if (pb && pb.length > 0) return pb;
+    }
     const remote = medusaFetch("/store/collections", {}, deps);
     if (remote && Array.isArray(remote.collections) && remote.collections.length > 0) {
         return remote.collections;
@@ -358,6 +397,11 @@ function listCollections(deps = {}) {
 }
 
 function listCategories(deps = {}) {
+    const app = getPbApp(deps);
+    if (app) {
+        const pb = pbListCategories(app);
+        if (pb && pb.length > 0) return pb;
+    }
     const remote = medusaFetch("/store/product-categories", {}, deps);
     if (remote && Array.isArray(remote.product_categories) && remote.product_categories.length > 0) {
         return remote.product_categories;
@@ -428,7 +472,7 @@ function listProducts(query = {}, deps = {}) {
     const maxPrice = query.max_price != null && query.max_price !== "" ? Number(query.max_price) : null;
     const optionFilter = query.option ? String(query.option).trim().toLowerCase() : "";
 
-    const state = getDemoState();
+    const state = getCatalogBackend(deps);
     let priced = state.products.map((p) => priceProductForRegion(p, region));
 
     // Build facets from full catalog before narrowing
@@ -549,7 +593,7 @@ function getProductByHandle(handle, query = {}, deps = {}) {
         const product = priceProductForRegion(remote.products[0], region);
         return { product, relatedProducts: [], region };
     }
-    const state = getDemoState();
+    const state = getCatalogBackend(deps);
     const raw = state.products.find((p) => p.handle === handle || p.id === handle);
     if (!raw) return null;
     const product = priceProductForRegion(raw, region);
@@ -560,17 +604,29 @@ function getProductByHandle(handle, query = {}, deps = {}) {
     return { product, relatedProducts: related, region };
 }
 
-function getOrCreateCart(cartId, regionOrCountry) {
+function saveCartState(cart, deps = {}) {
+    const recalculated = recalculateCart(cart);
+    const app = getPbApp(deps);
+    if (app) pbSaveCart(app, recalculated);
+    else getDemoState().carts[recalculated.id] = recalculated;
+    return recalculated;
+}
+
+function getOrCreateCart(cartId, regionOrCountry, deps = {}) {
     const state = getDemoState();
-    if (cartId && state.carts[cartId]) {
-        const existing = state.carts[cartId];
+    const app = getPbApp(deps);
+    let existing = app && cartId ? pbGetCart(app, cartId) : null;
+    if (!existing && cartId && state.carts[cartId]) {
+        existing = state.carts[cartId];
+    }
+    if (existing) {
         if (regionOrCountry) {
             const nextRegion = resolveRegionSync(regionOrCountry);
             if (nextRegion && nextRegion.id !== existing.region_id) {
                 existing.region_id = nextRegion.id;
             }
         }
-        return recalculateCart(existing);
+        return saveCartState(existing, deps);
     }
     const region = resolveRegionSync(regionOrCountry);
     const id = cartId || `cart_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -587,13 +643,12 @@ function getOrCreateCart(cartId, regionOrCountry) {
         payment_collection: null,
         created_at: new Date().toISOString(),
     };
-    state.carts[id] = cart;
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
-function addLineItem(cartId, variantId, quantity = 1, regionOrCountry) {
-    const cart = getOrCreateCart(cartId, regionOrCountry);
-    const state = getDemoState();
+function addLineItem(cartId, variantId, quantity = 1, regionOrCountry, deps = {}) {
+    const cart = getOrCreateCart(cartId, regionOrCountry, deps);
+    const state = getCatalogBackend(deps);
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
 
     let foundProduct = null;
@@ -626,11 +681,11 @@ function addLineItem(cartId, variantId, quantity = 1, regionOrCountry) {
             unit_price: foundVariant.base_price_usd,
         });
     }
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
-function updateLineItem(cartId, lineItemId, quantity) {
-    const cart = getOrCreateCart(cartId);
+function updateLineItem(cartId, lineItemId, quantity, deps = {}) {
+    const cart = getOrCreateCart(cartId, null, deps);
     const qty = parseInt(quantity, 10);
     if (Number.isNaN(qty) || qty <= 0) {
         cart.items = cart.items.filter((i) => i.id !== lineItemId);
@@ -638,17 +693,17 @@ function updateLineItem(cartId, lineItemId, quantity) {
         const item = cart.items.find((i) => i.id === lineItemId);
         if (item) item.quantity = qty;
     }
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
-function removeLineItem(cartId, lineItemId) {
-    const cart = getOrCreateCart(cartId);
+function removeLineItem(cartId, lineItemId, deps = {}) {
+    const cart = getOrCreateCart(cartId, null, deps);
     cart.items = cart.items.filter((i) => i.id !== lineItemId);
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
-function applyPromoCode(cartId, code) {
-    const cart = getOrCreateCart(cartId);
+function applyPromoCode(cartId, code, deps = {}) {
+    const cart = getOrCreateCart(cartId, null, deps);
     const clean = String(code || "").trim().toUpperCase();
     const promo = STORE_PROMO_CODES[clean];
     if (!promo) {
@@ -657,22 +712,22 @@ function applyPromoCode(cartId, code) {
     if (!cart.promotions.some((p) => p.code === promo.code)) {
         cart.promotions.push(promo);
     }
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
-function removePromoCode(cartId, code) {
-    const cart = getOrCreateCart(cartId);
+function removePromoCode(cartId, code, deps = {}) {
+    const cart = getOrCreateCart(cartId, null, deps);
     const clean = String(code || "").trim().toUpperCase();
     cart.promotions = cart.promotions.filter((p) => p.code !== clean);
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
-function updateCartAddresses(cartId, payload = {}) {
-    const cart = getOrCreateCart(cartId);
+function updateCartAddresses(cartId, payload = {}, deps = {}) {
+    const cart = getOrCreateCart(cartId, null, deps);
     if (payload.email !== undefined) cart.email = String(payload.email || "").trim();
     if (payload.shipping_address) cart.shipping_address = { ...payload.shipping_address };
     if (payload.billing_address) cart.billing_address = { ...payload.billing_address };
-    return recalculateCart(cart);
+    return saveCartState(cart, deps);
 }
 
 function listShippingOptions(cartId) {
@@ -771,39 +826,56 @@ function completeCart(cartId, customerEmail = null) {
     };
 
     state.orders[orderId] = order;
-    persistOrderToPocketBase(order);
+    const app = getPbApp();
+    if (app) {
+        pbSaveOrder(app, order);
+        pbDeleteCart(app, cart.id);
+    } else {
+        persistOrderToPocketBase(order);
+    }
     delete state.carts[cart.id];
     return order;
 }
 
-function getOrder(orderId) {
+function getOrder(orderId, deps = {}) {
+    const app = getPbApp(deps);
+    if (app) {
+        const pb = pbGetOrder(app, orderId);
+        if (pb) return pb;
+    }
     return getDemoState().orders[orderId] || null;
 }
 
-function acceptOrderTransfer(orderId, token, newEmail) {
-    const order = getOrder(orderId);
+function acceptOrderTransfer(orderId, token, newEmail, deps = {}) {
+    const order = getOrder(orderId, deps);
     if (!order || (token && order.transfer_token !== token)) {
         throw new Error("Invalid order transfer token");
     }
     if (newEmail) order.email = newEmail;
     order.transfer_status = "accepted";
+    const app = getPbApp(deps);
+    if (app) pbSaveOrder(app, order);
     return order;
 }
 
-function declineOrderTransfer(orderId, token) {
-    const order = getOrder(orderId);
+function declineOrderTransfer(orderId, token, deps = {}) {
+    const order = getOrder(orderId, deps);
     if (!order || (token && order.transfer_token !== token)) {
         throw new Error("Invalid order transfer token");
     }
     order.transfer_status = "declined";
+    const app = getPbApp(deps);
+    if (app) pbSaveOrder(app, order);
     return order;
 }
 
-function registerCustomer({ email, password, first_name, last_name, phone }) {
+function registerCustomer({ email, password, first_name, last_name, phone }, deps = {}) {
     const state = getDemoState();
+    const app = getPbApp(deps);
     const cleanEmail = String(email || "").trim().toLowerCase();
     if (!cleanEmail || !password) throw new Error("Email and password are required");
-    if (state.customers[cleanEmail]) throw new Error("Account already exists");
+    const existing = app ? pbGetCustomerByEmail(app, cleanEmail) : state.customers[cleanEmail];
+    if (existing) throw new Error("Account already exists");
     const customer = {
         id: `cus_${Date.now().toString(36)}`,
         email: cleanEmail,
@@ -813,21 +885,28 @@ function registerCustomer({ email, password, first_name, last_name, phone }) {
         phone: String(phone || "").trim(),
         addresses: [],
     };
-    state.customers[cleanEmail] = customer;
     const token = `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    state.tokens[token] = cleanEmail;
+    if (app) {
+        pbSaveCustomer(app, customer);
+        pbSaveToken(app, token, customer.id, cleanEmail);
+    } else {
+        state.customers[cleanEmail] = customer;
+        state.tokens[token] = cleanEmail;
+    }
     return { token, customer: sanitizeCustomer(customer) };
 }
 
-function loginCustomer({ email, password }) {
+function loginCustomer({ email, password }, deps = {}) {
     const state = getDemoState();
+    const app = getPbApp(deps);
     const cleanEmail = String(email || "").trim().toLowerCase();
-    const customer = state.customers[cleanEmail];
+    const customer = (app && pbGetCustomerByEmail(app, cleanEmail)) || state.customers[cleanEmail];
     if (!customer || customer.password !== String(password || "")) {
         throw new Error("Invalid email or password");
     }
     const token = `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    state.tokens[token] = cleanEmail;
+    if (app) pbSaveToken(app, token, customer.id, cleanEmail);
+    else state.tokens[token] = cleanEmail;
     return { token, customer: sanitizeCustomer(customer) };
 }
 
@@ -837,30 +916,41 @@ function sanitizeCustomer(customer) {
     return { ...safe, addresses: (safe.addresses || []).map((a) => ({ ...a })) };
 }
 
-function getCustomerByToken(token) {
+function getCustomerByToken(token, deps = {}) {
     if (!token) return null;
+    const app = getPbApp(deps);
+    if (app) {
+        const email = pbGetEmailByToken(app, token);
+        if (email) return pbGetCustomerByEmail(app, email);
+    }
     const state = getDemoState();
     const email = state.tokens[token];
     if (!email || !state.customers[email]) return null;
     return state.customers[email];
 }
 
-function getCustomer(token) {
-    return sanitizeCustomer(getCustomerByToken(token));
+function getCustomer(token, deps = {}) {
+    return sanitizeCustomer(getCustomerByToken(token, deps));
 }
 
-function updateCustomer(token, data = {}) {
-    const customer = getCustomerByToken(token);
+function saveCustomerRecord(customer, deps = {}) {
+    const app = getPbApp(deps);
+    if (app) pbSaveCustomer(app, customer);
+    return sanitizeCustomer(customer);
+}
+
+function updateCustomer(token, data = {}, deps = {}) {
+    const customer = getCustomerByToken(token, deps);
     if (!customer) throw new Error("Unauthorized");
     if (data.first_name !== undefined) customer.first_name = String(data.first_name).trim();
     if (data.last_name !== undefined) customer.last_name = String(data.last_name).trim();
     if (data.phone !== undefined) customer.phone = String(data.phone).trim();
     if (data.password) customer.password = String(data.password);
-    return sanitizeCustomer(customer);
+    return saveCustomerRecord(customer, deps);
 }
 
-function addCustomerAddress(token, address) {
-    const customer = getCustomerByToken(token);
+function addCustomerAddress(token, address, deps = {}) {
+    const customer = getCustomerByToken(token, deps);
     if (!customer) throw new Error("Unauthorized");
     const newAddr = {
         id: `addr_${Date.now().toString(36)}`,
@@ -875,11 +965,11 @@ function addCustomerAddress(token, address) {
         phone: address.phone || customer.phone || "",
     };
     customer.addresses.push(newAddr);
-    return sanitizeCustomer(customer);
+    return saveCustomerRecord(customer, deps);
 }
 
-function updateCustomerAddress(token, addressId, address = {}) {
-    const customer = getCustomerByToken(token);
+function updateCustomerAddress(token, addressId, address = {}, deps = {}) {
+    const customer = getCustomerByToken(token, deps);
     if (!customer) throw new Error("Unauthorized");
     const existing = customer.addresses.find((a) => a.id === addressId);
     if (!existing) throw new Error("Address not found");
@@ -894,14 +984,14 @@ function updateCustomerAddress(token, addressId, address = {}) {
         country_code: address.country_code !== undefined ? String(address.country_code).toLowerCase() : existing.country_code,
         phone: address.phone !== undefined ? address.phone : existing.phone,
     });
-    return sanitizeCustomer(customer);
+    return saveCustomerRecord(customer, deps);
 }
 
-function deleteCustomerAddress(token, addressId) {
-    const customer = getCustomerByToken(token);
+function deleteCustomerAddress(token, addressId, deps = {}) {
+    const customer = getCustomerByToken(token, deps);
     if (!customer) throw new Error("Unauthorized");
     customer.addresses = customer.addresses.filter((a) => a.id !== addressId);
-    return sanitizeCustomer(customer);
+    return saveCustomerRecord(customer, deps);
 }
 
 function requestOrderTransfer(orderId, targetEmail) {
@@ -1004,9 +1094,13 @@ function buildUcpManifest(baseUrl = "") {
     };
 }
 
-function listCustomerOrders(token) {
-    const customer = getCustomerByToken(token);
+function listCustomerOrders(token, deps = {}) {
+    const customer = getCustomerByToken(token, deps);
     if (!customer) return [];
+    const app = getPbApp(deps);
+    if (app) {
+        return pbListOrdersByEmail(app, customer.email);
+    }
     const state = getDemoState();
     return Object.values(state.orders)
         .filter((o) => o.email.toLowerCase() === customer.email.toLowerCase())

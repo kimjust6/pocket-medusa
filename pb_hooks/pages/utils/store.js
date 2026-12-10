@@ -2,7 +2,6 @@ const {
     SITE_NAME,
     SITE_DESCRIPTION,
     SITE_NAVIGATION,
-    SITE_SOCIALS,
     IMAGE_SIZES,
     DEFAULT_REGION_CODE,
 } = require("./constants.js");
@@ -209,7 +208,6 @@ function buildStoreLayoutContext(data) {
         siteDescription: data?.siteDescription || SITE_DESCRIPTION,
         currentYear: new Date().getFullYear(),
         navigation: data?.navigation || SITE_NAVIGATION,
-        socials: data?.socials || SITE_SOCIALS,
         imageSizes: IMAGE_SIZES,
         regions: initial.regions || listRegions(),
         categories: listCategories(),

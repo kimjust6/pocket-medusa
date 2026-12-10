@@ -221,4 +221,78 @@ describe("e-commerce store & medusa helpers", () => {
         assert.ok(res.url.includes("q=tee"));
         assert.ok(res.url.includes("on_sale=true"));
     });
+
+    it("persists and queries carts, orders, and customers via PocketBase $app backend", () => {
+        const db = {
+            store_regions: [
+                { region_id: "reg_us", name: "United States", currency_code: "usd", rate: 1, countries: [{ iso_2: "us" }], metadata: {} },
+            ],
+            store_collections: [{ collection_id: "col_1", title: "Pocket Collection", handle: "pocket-collection" }],
+            store_categories: [{ category_id: "cat_1", name: "Apparel", handle: "apparel", description: "Apparel" }],
+            store_products: [
+                {
+                    product_id: "prod_pb_1",
+                    handle: "pb-hoodie",
+                    title: "PocketBase Hoodie",
+                    subtitle: "SQLite backed",
+                    description: "Persisted in PocketBase",
+                    thumbnail: "/hoodie.png",
+                    images: [],
+                    collection_id: "col_1",
+                    collection: { id: "col_1", title: "Pocket Collection", handle: "pocket-collection" },
+                    categories: [{ id: "cat_1", name: "Apparel", handle: "apparel" }],
+                    tags: [],
+                    options: [{ id: "opt_1", title: "Size", values: [{ value: "L" }] }],
+                    variants: [{ id: "var_pb_1", title: "L", sku: "PB-L", base_price_usd: 90, base_original_usd: 90, inventory_quantity: 5 }],
+                    is_published: true,
+                },
+            ],
+            store_carts: [],
+            store_orders: [],
+            store_customers: [],
+            store_customer_tokens: [],
+        };
+
+        const mockApp = {
+            findCollectionByNameOrId: (name) => (db[name] ? { name } : null),
+            findRecordsByFilter: (name, filter) => {
+                const rows = db[name] || [];
+                const eqMatch = filter && filter.match(/^(\w+)\s*=\s*'([^']*)'$/);
+                if (eqMatch) {
+                    const [, field, val] = eqMatch;
+                    return rows.filter((r) => String(r[field]) === val);
+                }
+                return rows;
+            },
+            save: (rec) => {
+                const colName = rec._col?.name || rec._colName;
+                if (colName && db[colName] && !db[colName].includes(rec)) {
+                    db[colName].push(rec);
+                }
+            },
+            delete: (rec) => {
+                Object.values(db).forEach((arr) => {
+                    const idx = arr.indexOf(rec);
+                    if (idx !== -1) arr.splice(idx, 1);
+                });
+            },
+        };
+
+        const deps = { app: mockApp };
+        const productsRes = medusa.listProducts({}, deps);
+        assert.equal(productsRes.products.length, 1);
+        assert.equal(productsRes.products[0].handle, "pb-hoodie");
+
+        const { token, customer } = medusa.registerCustomer(
+            { email: "pb@example.com", password: "secret", first_name: "PB", last_name: "User" },
+            deps
+        );
+        assert.equal(db.store_customers.length, 1);
+        assert.equal(db.store_customer_tokens.length, 1);
+        assert.equal(medusa.getCustomer(token, deps).email, customer.email);
+
+        const cart = medusa.addLineItem("cart_pb_1", "var_pb_1", 2, "reg_us", deps);
+        assert.equal(cart.subtotal, 180);
+        assert.equal(db.store_carts.length, 1);
+    });
 });

@@ -66,9 +66,6 @@
             const { buildStoreLayoutContext } = require(`${__hooks}/pages/utils/store.js`);
             const { jsonLd, appConfig } = buildStoreLayoutContext(data);
         %>
-        <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
-        <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
-
         <!-- Structured Data (JSON-LD) -->
         <% if (jsonLd) { %>
         <script type="application/ld+json">
@@ -114,38 +111,9 @@
             }
             window.toggleTheme = toggleTheme;
 
-            // Sync icons on page load and back/forward restore
             syncThemeIcons();
             document.addEventListener('DOMContentLoaded', () => syncThemeIcons());
             window.addEventListener('pageshow', () => syncThemeIcons());
-
-            // Register Service Worker for local caching and offline support
-            if ('serviceWorker' in navigator) {
-                window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js').catch((err) => {
-                        console.debug('SW registration skipped:', err);
-                    });
-                });
-            }
-        </script>
-        <!-- Google tag (gtag.js) -->
-        <script
-            async
-            src="https://www.googletagmanager.com/gtag/js?id=<%= data.gaMeasurementId %>"
-        ></script>
-        <script>
-            window.dataLayer = window.dataLayer || []
-            function gtag() {
-                dataLayer.push(arguments)
-            }
-            gtag('js', new Date())
-
-            gtag('config', '<%= data.gaMeasurementId %>', {
-                anonymize_ip: true,
-                allow_google_signals: false,
-                allow_ad_personalization_signals: false,
-                cookie_flags: 'SameSite=Lax;Secure'
-            })
         </script>
     </head>
 
