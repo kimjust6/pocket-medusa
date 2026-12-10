@@ -1,6 +1,9 @@
 <script server>
     const { buildUcpManifest } = require(`${__hooks}/pages/utils/medusa.js`)
-    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
-    response.json(200, buildUcpManifest(getBaseUrl()))
+    const origin = getRequestOrigin(api)
+    response.header('Cache-Control', 'public, max-age=300')
+    response.header('Access-Control-Allow-Origin', '*')
+    response.json(200, buildUcpManifest(origin))
 </script>

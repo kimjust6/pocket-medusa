@@ -5,6 +5,7 @@
         acceptOrderTransfer,
         declineOrderTransfer,
     } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
 
     const orderId = String(params?.id || '').trim()
     const method = String(request?.method || 'GET').toUpperCase()
@@ -20,7 +21,8 @@
                 const result = requestOrderTransfer(orderId, body.email)
                 response.json(200, result)
             } else if (body?.action === 'accept_transfer') {
-                const order = acceptOrderTransfer(orderId, body.token, body.email)
+                const session = getStoreSession(api)
+                const order = acceptOrderTransfer(orderId, body.token, session.customer?.email || undefined)
                 response.json(200, { order })
             } else if (body?.action === 'decline_transfer') {
                 const order = declineOrderTransfer(orderId, body.token)

@@ -1,29 +1,26 @@
 <script server>
-    const { getOrCreateCart, updateCartAddresses, addShippingMethod } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { ucpGetCheckout, ucpUpdateCheckout, ucpError, withIdempotency } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
-    const sessionId = String(params?.id || '').trim()
+    const origin = getRequestOrigin(api)
+    const id = String(params?.id || '').trim()
     const method = String(request?.method || 'GET').toUpperCase()
-    let body = {}
-    try {
-        body = typeof request?.body === 'function' ? request.body() : request?.body || {}
-    } catch (_) {}
+    response.header('Cache-Control', 'no-store')
 
     try {
-        let cart = getOrCreateCart(sessionId)
-        if (method === 'PUT' || method === 'PATCH') {
-            if (body?.buyer || body?.shipping_address) {
-                cart = updateCartAddresses(cart.id, {
-                    email: body?.buyer?.email || body?.email,
-                    shipping_address: body?.shipping_address,
-                    billing_address: body?.billing_address || body?.shipping_address,
-                })
-            }
-            if (body?.shipping_option_id) {
-                cart = addShippingMethod(cart.id, body.shipping_option_id)
-            }
+        if (method === 'GET') {
+            response.json(200, ucpGetCheckout(id, origin))
+        } else if (method === 'PUT' || method === 'POST') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const headers = typeof request?.headers === 'function' ? request.headers() : request?.headers || {}
+            const idemKey = headers['idempotency-key'] || headers['Idempotency-Key'] || ''
+            const result = withIdempotency(idemKey, () => ucpUpdateCheckout(id, body, origin))
+            response.json(200, result)
+        } else {
+            response.header('Allow', 'GET, PUT, POST')
+            response.json(405, ucpError('method_not_allowed', 'Unsupported method'))
         }
-        response.json(200, { id: cart.id, status: 'open', cart })
     } catch (err) {
-        response.json(400, { error: err?.message || 'UCP checkout session error' })
+        response.json(400, ucpError('invalid_request', err?.message || 'Checkout session update failed'))
     }
 </script>

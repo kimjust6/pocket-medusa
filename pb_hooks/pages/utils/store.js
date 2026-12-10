@@ -4,10 +4,15 @@ const {
     SITE_NAVIGATION,
     IMAGE_SIZES,
     DEFAULT_REGION_CODE,
+    DEFAULT_LOCALE,
 } = require("./constants.js");
 const { getBaseUrl, getProductUrl } = require("./format.js");
+const { getRegionPolicies } = require("./store-policies.js");
+const { buildProductStructuredData, toJsonLd, isVariantInStock } = require("./product-structured-data.js");
 const {
     listRegions,
+    listLocales,
+    listPaymentProviders,
     resolveRegionSync,
     listCollections,
     listCategories,
@@ -28,11 +33,19 @@ function getCookieValue(api, name, fallback = "") {
     return fallback;
 }
 
-function setCookieHeader(api, name, value, maxAge = 60 * 60 * 24 * 30) {
+function setCookieHeader(api, name, value, maxAge = 60 * 60 * 24 * 30, opts = {}) {
     try {
         if (api?.response?.header) {
-            const cookieStr = `${name}=${encodeURIComponent(String(value || ""))}; Path=/; Max-Age=${maxAge}; SameSite=Lax`;
-            api.response.header("Set-Cookie", cookieStr);
+            const parts = [
+                `${name}=${encodeURIComponent(String(value || ""))}`,
+                "Path=/",
+                `Max-Age=${maxAge}`,
+                "SameSite=Lax",
+            ];
+            if (opts.httpOnly) parts.push("HttpOnly");
+            const baseUrl = getBaseUrl();
+            if (opts.secure || baseUrl.startsWith("https://")) parts.push("Secure");
+            api.response.header("Set-Cookie", parts.join("; "));
         }
     } catch (_) {}
 }
@@ -40,11 +53,12 @@ function setCookieHeader(api, name, value, maxAge = 60 * 60 * 24 * 30) {
 function getStoreSession(api) {
     const cartId = getCookieValue(api, "cart_id", "");
     const regionCode = getCookieValue(api, "region_code", DEFAULT_REGION_CODE);
+    const locale = getCookieValue(api, "locale", "") || getCookieValue(api, "_medusa_locale", DEFAULT_LOCALE);
     const customerToken = getCookieValue(api, "customer_token", "");
     const region = resolveRegionSync(regionCode);
     const cart = cartId ? getOrCreateCart(cartId, region.id) : getOrCreateCart(null, region.id);
     const customer = customerToken ? getCustomer(customerToken) : null;
-    return { cartId: cart.id, region, cart, customer, customerToken };
+    return { cartId: cart.id, region, locale, cart, customer, customerToken };
 }
 
 function prepareStoreHomeViewData(api, data) {
@@ -68,6 +82,9 @@ function prepareStoreHomeViewData(api, data) {
         type: "home",
         region: session.region,
         regions: listRegions(),
+        locale: session.locale,
+        locales: listLocales(),
+        policies: getRegionPolicies(session.region),
         collections,
         categories,
         featuredProducts: featured.products,
@@ -84,10 +101,32 @@ function prepareCatalogViewData(api, data, opts = {}) {
     const q = String(api?.request?.url?.query?.q || opts.q || "").trim();
     const sort = String(api?.request?.url?.query?.sort || opts.sort || "created_at").trim();
     const page = parseInt(api?.request?.url?.query?.page || opts.page || "1", 10) || 1;
-    const category = String(opts.category || api?.request?.url?.query?.category || "").trim();
+    const rawCategory = String(opts.category || api?.request?.url?.query?.category || "").trim();
+    const categorySegments = rawCategory ? rawCategory.split("/").filter(Boolean) : [];
+    const category = categorySegments.length > 0 ? categorySegments[categorySegments.length - 1] : "";
     const collection = String(opts.collection || api?.request?.url?.query?.collection || "").trim();
     const on_sale = api?.request?.url?.query?.on_sale === "true" || opts.on_sale === true;
     const option = String(api?.request?.url?.query?.option || opts.option || "").trim();
+    const option_values = String(api?.request?.url?.query?.option_values || api?.request?.url?.query?.optionValueIds || opts.option_values || "").trim();
+    const tag = String(api?.request?.url?.query?.tag || opts.tag || "").trim();
+
+    const allCategories = listCategories();
+    const currentCategory = category
+        ? allCategories.find((c) => c.handle === category || c.id === category) || null
+        : null;
+    const categoryBreadcrumbs = [];
+    if (currentCategory) {
+        let cur = currentCategory;
+        while (cur) {
+            categoryBreadcrumbs.unshift(cur);
+            cur = cur.parent_category_id
+                ? allCategories.find((c) => c.id === cur.parent_category_id) || null
+                : null;
+        }
+    }
+    const childCategories = currentCategory
+        ? allCategories.filter((c) => c.parent_category_id === currentCategory.id)
+        : [];
 
     const catalog = listProducts({
         q,
@@ -98,18 +137,23 @@ function prepareCatalogViewData(api, data, opts = {}) {
         collection,
         on_sale,
         option,
+        option_values,
+        tag,
         region_id: session.region.id,
     });
 
-    const titlePrefix = opts.heading || (collection ? `Collection: ${collection}` : category ? `Category: ${category}` : q ? `Search: ${q}` : "Store");
+    const titlePrefix = opts.heading || (collection ? `Collection: ${collection}` : currentCategory ? currentCategory.name : category ? `Category: ${category}` : q ? `Search: ${q}` : "Store");
     if (data?.metadata) {
         applySectionMeta(data.metadata, {
             title: `${titlePrefix} | ${SITE_NAME}`,
             ogTitle: titlePrefix,
-            description: SITE_DESCRIPTION,
+            description: currentCategory?.description || SITE_DESCRIPTION,
             url: `${getBaseUrl()}${opts.path || "/store"}`,
             siteName: SITE_NAME,
         });
+        if (opts.type === "search") {
+            setOrUpdateMeta(data.metadata, "robots", "noindex, follow");
+        }
     }
 
     const payload = {
@@ -118,10 +162,18 @@ function prepareCatalogViewData(api, data, opts = {}) {
         q,
         sort,
         category,
+        currentCategory,
+        categoryBreadcrumbs,
+        childCategories,
         collection,
         on_sale,
         option,
+        option_values,
+        tag,
         ...catalog,
+        locale: session.locale,
+        locales: listLocales(),
+        policies: getRegionPolicies(session.region),
         regions: listRegions(),
         cart: session.cart,
         customer: session.customer,
@@ -154,6 +206,12 @@ function prepareProductViewData(api, data, handle) {
             setMetaFields(data.metadata, ["og:image", "twitter:image"], product.thumbnail);
         }
         setOrUpdateMeta(data.metadata, "og:type", "product");
+        if (product.cheapest_price?.calculated_amount != null) {
+            setOrUpdateMeta(data.metadata, "og:price:amount", Number(product.cheapest_price.calculated_amount).toFixed(2));
+            setOrUpdateMeta(data.metadata, "og:price:currency", String(session.region.currency_code || "usd").toUpperCase());
+        }
+        const anyInStock = (product.variants || []).some((v) => isVariantInStock(v));
+        setOrUpdateMeta(data.metadata, "product:availability", anyInStock ? "in stock" : "out of stock");
     }
 
     const payload = {
@@ -162,6 +220,10 @@ function prepareProductViewData(api, data, handle) {
         relatedProducts,
         region: session.region,
         regions: listRegions(),
+        locale: session.locale,
+        locales: listLocales(),
+        policies: getRegionPolicies(session.region),
+        markdownUrl: `${canonical}/markdown`,
         cart: session.cart,
         customer: session.customer,
     };
@@ -187,20 +249,18 @@ function buildStoreLayoutContext(data) {
 
     if (initial.type === "product" && initial.product) {
         const p = initial.product;
-        jsonLd["@graph"].push({
-            "@type": "Product",
-            name: p.title,
-            description: p.description,
-            image: p.thumbnail,
-            sku: p.variants?.[0]?.sku || p.id,
-            offers: {
-                "@type": "Offer",
-                priceCurrency: (p.cheapest_price?.currency_code || "usd").toUpperCase(),
-                price: p.cheapest_price?.calculated_amount || 0,
-                availability: "https://schema.org/InStock",
-                url: `${baseUrl}${getProductUrl(p.handle)}`,
-            },
+        const region = initial.region || resolveRegionSync(DEFAULT_REGION_CODE);
+        const countryCode = region?.countries?.[0]?.iso_2 || DEFAULT_REGION_CODE;
+        const productUrl = `${baseUrl}${getProductUrl(p.handle)}`;
+        const productLd = buildProductStructuredData({
+            product: p,
+            region,
+            countryCode,
+            productUrl,
+            storeName: data?.siteName || SITE_NAME,
         });
+        delete productLd["@context"];
+        jsonLd["@graph"].push(productLd);
     }
 
     const appConfig = {
@@ -210,6 +270,8 @@ function buildStoreLayoutContext(data) {
         navigation: data?.navigation || SITE_NAVIGATION,
         imageSizes: IMAGE_SIZES,
         regions: initial.regions || listRegions(),
+        locales: initial.locales || listLocales(),
+        paymentProviders: listPaymentProviders(initial.region?.id),
         categories: listCategories(),
         collections: listCollections(),
     };
@@ -225,4 +287,5 @@ module.exports = {
     prepareCatalogViewData,
     prepareProductViewData,
     buildStoreLayoutContext,
+    toJsonLd,
 };

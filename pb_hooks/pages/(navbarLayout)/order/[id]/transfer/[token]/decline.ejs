@@ -1,0 +1,48 @@
+<script server>
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { declineOrderTransfer, getOrder, listRegions } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { applySectionMeta } = require(`${__hooks}/pages/utils/seo.js`)
+    const { SITE_NAME } = require(`${__hooks}/pages/utils/constants.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
+
+    const session = getStoreSession(api)
+    const orderId = String(params?.id || '').trim()
+    const token = String(params?.token || '').trim()
+    let order = getOrder(orderId)
+    let error = ''
+    try {
+        order = declineOrderTransfer(orderId, token)
+    } catch (err) {
+        error = err?.message || 'Unable to decline transfer'
+    }
+
+    if (data?.metadata) {
+        applySectionMeta(data.metadata, {
+            title: `Order Transfer Declined | ${SITE_NAME}`,
+            ogTitle: `Order Transfer Declined`,
+            description: `Order ownership transfer status.`,
+            url: `${getRequestOrigin(api)}/order/${orderId}/transfer/${token}/decline`,
+            siteName: SITE_NAME,
+        })
+    }
+    data.initialRouteData = {
+        type: 'order-transfer',
+        order,
+        token,
+        action: 'decline',
+        error,
+        region: session.region,
+        regions: listRegions(),
+        cart: session.cart,
+        customer: session.customer,
+    }
+</script>
+
+<section class="max-w-3xl mx-auto px-4 md:px-8 py-10 not-prose">
+    <h1 class="text-3xl font-bold mb-4">Order Transfer</h1>
+    <% if (error) { %>
+        <div class="alert alert-error"><%= error %></div>
+    <% } else { %>
+        <div class="alert alert-info">Order transfer declined.</div>
+    <% } %>
+</section>

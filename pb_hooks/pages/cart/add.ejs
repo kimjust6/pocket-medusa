@@ -1,17 +1,51 @@
 <script server>
-    const { addLineItem } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { addLineItem, getOrCreateCart, getProductByHandle } = require(`${__hooks}/pages/utils/medusa.js`)
     const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+    const { MAX_LINE_ITEM_QUANTITY } = require(`${__hooks}/pages/utils/constants.js`)
 
+    response.header('Cache-Control', 'no-store')
     const session = getStoreSession(api)
-    const variantId = String(params?.variant_id || '').trim()
-    const quantity = Math.max(1, parseInt(params?.quantity, 10) || 1)
+    let body = {}
+    try {
+        body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+    } catch (_) {}
 
-    if (variantId) {
+    let variantId = String(body?.variant_id || params?.variant_id || '').trim()
+    const productId = String(body?.product_id || params?.product_id || '').trim()
+    const quantity = Math.min(MAX_LINE_ITEM_QUANTITY, Math.max(1, parseInt(body?.quantity || params?.quantity, 10) || 1))
+
+    if (!variantId && productId) {
+        const resolved = getProductByHandle(productId, { region_id: session.region.id })
+        const variants = resolved?.product?.variants || []
+        const optSelections = {}
+        Object.keys(body || {}).forEach((k) => {
+            const m = k.match(/^options\[(.+)\]$/)
+            if (m) optSelections[m[1]] = String(body[k] || '').trim()
+        })
+        const matched = variants.find((v) =>
+            Object.entries(optSelections).every(([optId, val]) =>
+                (v.options || []).some((vo) => (vo.option_id === optId || vo.option?.title === optId) && vo.value === val)
+            )
+        )
+        variantId = matched?.id || variants[0]?.id || ''
+    }
+
+    if (!variantId) {
+        response.json(400, { error: 'variant_id or valid product options required' })
+    } else {
         try {
             const cart = addLineItem(session.cartId, variantId, quantity, session.region.id)
             setCookieHeader(api, 'cart_id', cart.id)
-        } catch (_) {}
+            response.redirect('/cart', 303)
+        } catch (err) {
+            try {
+                const fresh = getOrCreateCart(null, session.region.id)
+                const cart = addLineItem(fresh.id, variantId, quantity, session.region.id)
+                setCookieHeader(api, 'cart_id', cart.id)
+                response.redirect('/cart', 303)
+            } catch (err2) {
+                response.json(400, { error: err2?.message || 'Unable to add item to cart' })
+            }
+        }
     }
-
-    response.redirect('/cart', 302)
 </script>

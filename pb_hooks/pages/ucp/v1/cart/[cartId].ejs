@@ -1,27 +1,31 @@
 <script server>
-    const { getOrCreateCart, addLineItem, updateLineItem, removeLineItem } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { ucpGetCart, ucpUpdateCart, ucpCancelCart, ucpError, withIdempotency } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
+    const origin = getRequestOrigin(api)
     const cartId = String(params?.cartId || '').trim()
     const method = String(request?.method || 'GET').toUpperCase()
-    let body = {}
-    try {
-        body = typeof request?.body === 'function' ? request.body() : request?.body || {}
-    } catch (_) {}
+    response.header('Cache-Control', 'no-store')
 
     try {
-        if (method === 'POST') {
-            const cart = addLineItem(cartId, body.variant_id, body.quantity || 1)
-            response.json(200, { cart })
-        } else if (method === 'PATCH' || method === 'PUT') {
-            const cart = updateLineItem(cartId, body.line_item_id, body.quantity)
-            response.json(200, { cart })
+        if (method === 'GET') {
+            const res = ucpGetCart(cartId, origin)
+            if (res.error) response.json(res.status, res.error)
+            else response.json(200, res.result)
+        } else if (method === 'PUT' || method === 'POST') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const headers = typeof request?.headers === 'function' ? request.headers() : request?.headers || {}
+            const idemKey = headers['idempotency-key'] || headers['Idempotency-Key'] || ''
+            const res = withIdempotency(idemKey, () => ucpUpdateCart(cartId, body, origin))
+            if (res.error) response.json(res.status, res.error)
+            else response.json(200, res.result)
         } else if (method === 'DELETE') {
-            const cart = removeLineItem(cartId, body.line_item_id || params?.line_item_id)
-            response.json(200, { cart })
+            response.json(200, ucpCancelCart(cartId))
         } else {
-            response.json(200, { cart: getOrCreateCart(cartId) })
+            response.header('Allow', 'GET, PUT, POST, DELETE')
+            response.json(405, ucpError('method_not_allowed', 'Unsupported method'))
         }
     } catch (err) {
-        response.json(400, { error: err?.message || 'UCP cart error' })
+        response.json(400, ucpError('invalid_request', err?.message || 'Cart operation failed'))
     }
 </script>

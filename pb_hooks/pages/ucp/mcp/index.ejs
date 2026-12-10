@@ -1,0 +1,19 @@
+<script server>
+    const { handleMcpRequest } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method !== 'POST') {
+        response.header('Allow', 'POST')
+        response.json(405, { error: 'Method Not Allowed. Use POST for MCP JSON-RPC requests.' })
+    } else {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        const origin = getRequestOrigin(api)
+        response.json(200, handleMcpRequest(body, origin))
+    }
+</script>

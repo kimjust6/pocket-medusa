@@ -95,6 +95,8 @@
         const cart = ref(initialPayload?.cart || { items: [], item_count: 0, promotions: [] });
         const region = ref(initialPayload?.region || { id: 'reg_us', name: 'United States', currency_code: 'usd' });
         const regions = ref(initialPayload?.regions || []);
+        const locale = ref(initialPayload?.locale || 'en-US');
+        const locales = ref(initialPayload?.locales || []);
         const customer = ref(initialPayload?.customer || null);
         const cartDrawerOpen = ref(false);
         const toast = ref(null);
@@ -113,6 +115,8 @@
             if (payload.cart) cart.value = payload.cart;
             if (payload.region) region.value = payload.region;
             if (payload.regions) regions.value = payload.regions;
+            if (payload.locale) locale.value = payload.locale;
+            if (payload.locales) locales.value = payload.locales;
             if (payload.customer !== undefined) customer.value = payload.customer;
         }
 
@@ -156,10 +160,26 @@
             return res;
         }
 
+        async function switchLocale(nextLocale) {
+            const res = await storeClient.setLocale(nextLocale);
+            syncFromPayload(res);
+            showToast(`Language set to ${nextLocale}`);
+            return res;
+        }
+
+        async function transferCart() {
+            const res = await storeClient.cartAction('transfer_cart');
+            syncFromPayload(res);
+            showToast('Cart linked to your account');
+            return res;
+        }
+
         return {
             cart,
             region,
             regions,
+            locale,
+            locales,
             customer,
             cartDrawerOpen,
             toast,
@@ -171,6 +191,8 @@
             applyPromo,
             removePromo,
             switchRegion,
+            switchLocale,
+            transferCart,
         };
     }
 

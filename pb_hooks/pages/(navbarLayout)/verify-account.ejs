@@ -1,20 +1,21 @@
 <script server>
     const { applySectionMeta } = require(`${__hooks}/pages/utils/seo.js`)
     const { SITE_NAME } = require(`${__hooks}/pages/utils/constants.js`)
-    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
     if (data?.metadata) {
         applySectionMeta(data.metadata, {
             title: `Verify Account | ${SITE_NAME}`,
             ogTitle: `Verify Account`,
             description: `Verify your customer account email address.`,
-            url: `${getBaseUrl()}/verify-account`,
+            url: `${getRequestOrigin(api)}/verify-account`,
             siteName: SITE_NAME,
         })
     }
+    const token = String(request?.url?.query?.token || params?.token || '').trim()
     data.initialRouteData = {
         type: 'verify-account',
-        token: params?.token || '',
+        token,
     }
 </script>
 

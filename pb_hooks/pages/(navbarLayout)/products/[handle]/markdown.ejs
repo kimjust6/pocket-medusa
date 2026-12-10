@@ -1,14 +1,17 @@
 <script server>
     const { getProductByHandle, formatProductMarkdown } = require(`${__hooks}/pages/utils/medusa.js`)
     const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
-    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
     const session = getStoreSession(api)
-    const resolved = getProductByHandle(String(params?.handle || '').trim(), { region_id: session.region.id })
+    const rawHandle = String(params?.handle || '').trim().replace(/\.md$/i, '')
+    const resolved = getProductByHandle(rawHandle, { region_id: session.region.id })
+    response.header('Content-Type', 'text/markdown; charset=utf-8')
+    response.header('Vary', 'Accept')
     if (!resolved) {
-        response.html(404, 'Product not found')
+        response.html(404, '# Not Found\n\nProduct not found.')
     } else {
-        response.header('Content-Type', 'text/markdown; charset=utf-8')
-        response.html(200, formatProductMarkdown(resolved.product, getBaseUrl()))
+        response.header('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=600')
+        response.html(200, formatProductMarkdown(resolved.product, getRequestOrigin(api), resolved.region))
     }
 </script>

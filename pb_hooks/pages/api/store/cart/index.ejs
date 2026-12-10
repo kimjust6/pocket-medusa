@@ -6,6 +6,9 @@
         removeLineItem,
         applyPromoCode,
         removePromoCode,
+        applyPromotions,
+        updateCartLocale,
+        transferCart,
         listShippingOptions,
     } = require(`${__hooks}/pages/utils/medusa.js`)
     const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
@@ -32,6 +35,16 @@
                 cart = applyPromoCode(session.cartId, body.code)
             } else if (action === 'remove_promo') {
                 cart = removePromoCode(session.cartId, body.code)
+            } else if (action === 'apply_promotions') {
+                cart = applyPromotions(session.cartId, Array.isArray(body.codes) ? body.codes : [])
+            } else if (action === 'set_locale') {
+                cart = updateCartLocale(session.cartId, body.locale)
+                setCookieHeader(api, 'locale', cart.locale)
+                setCookieHeader(api, '_medusa_locale', cart.locale)
+            } else if (action === 'transfer_cart') {
+                if (session.customerToken) {
+                    cart = transferCart(session.cartId, session.customerToken) || session.cart
+                }
             } else {
                 cart = getOrCreateCart(session.cartId, session.region.id)
             }

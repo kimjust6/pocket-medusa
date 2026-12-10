@@ -16,6 +16,23 @@ function getBaseUrl() {
     return clean || DEFAULT_BASE_URL;
 }
 
+function getRequestOrigin(api) {
+    try {
+        const headers = typeof api?.request?.headers === "function" ? api.request.headers() : api?.request?.headers || {};
+        const getH = (k) => {
+            const found = Object.keys(headers).find((hk) => hk.toLowerCase() === k);
+            const val = found ? headers[found] : "";
+            return Array.isArray(val) ? val[0] : String(val || "");
+        };
+        const host = getH("x-forwarded-host").split(",")[0].trim() || getH("host").split(",")[0].trim();
+        if (host) {
+            const proto = getH("x-forwarded-proto").split(",")[0].trim() || (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+            return `${proto}://${host}`;
+        }
+    } catch (_) {}
+    return getBaseUrl();
+}
+
 function slugifyTitle(title) {
     return String(title || "")
         .toLowerCase()
@@ -68,6 +85,7 @@ function getCategoryUrl(handle) {
 
 module.exports = {
     getBaseUrl,
+    getRequestOrigin,
     slugifyTitle,
     escapeXml,
     formatMoney,

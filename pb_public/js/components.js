@@ -79,6 +79,91 @@
         `,
     };
 
+    const LocaleSelector = {
+        name: 'LocaleSelector',
+        setup() {
+            const store = inject('storeState');
+            const changing = ref(false);
+            async function onSelect(e) {
+                const nextLocale = e.target.value;
+                changing.value = true;
+                try {
+                    await store.switchLocale(nextLocale);
+                } finally {
+                    changing.value = false;
+                }
+            }
+            return { store, changing, onSelect };
+        },
+        template: `
+            <div v-if="store.locales.value && store.locales.value.length" class="inline-flex items-center gap-1">
+                <select
+                    class="select select-xs select-bordered bg-base-100/70 text-xs"
+                    :value="store.locale.value"
+                    :disabled="changing"
+                    aria-label="Select language"
+                    @change="onSelect"
+                >
+                    <option v-for="l in store.locales.value" :key="l.code" :value="l.code">
+                        {{ l.name }}
+                    </option>
+                </select>
+            </div>
+        `,
+    };
+
+    const CartMismatchBanner = {
+        name: 'CartMismatchBanner',
+        setup() {
+            const store = inject('storeState');
+            const pending = ref(false);
+            const show = computed(() =>
+                Boolean(
+                    store.customer.value &&
+                    store.cart.value?.items?.length > 0 &&
+                    !store.cart.value?.customer_id
+                )
+            );
+            async function runTransfer() {
+                pending.value = true;
+                try {
+                    await store.transferCart();
+                } finally {
+                    pending.value = false;
+                }
+            }
+            return { show, pending, runTransfer };
+        },
+        template: `
+            <div v-if="show" class="bg-warning/15 border-b border-warning/30 text-warning-content px-4 py-2 text-xs flex items-center justify-center gap-3">
+                <span>Your active cart is not yet linked to your signed-in account.</span>
+                <button type="button" class="btn btn-xs btn-warning" :disabled="pending" @click="runTransfer">
+                    {{ pending ? 'Linking...' : 'Run transfer again' }}
+                </button>
+            </div>
+        `,
+    };
+
+    const FreeShippingPopup = {
+        name: 'FreeShippingPopup',
+        components: { FreeShippingNudge },
+        setup() {
+            const store = inject('storeState');
+            const dismissed = ref(false);
+            const show = computed(() => !dismissed.value && (store.cart.value?.item_count || 0) > 0);
+            return { store, dismissed, show };
+        },
+        template: `
+            <div v-if="show" class="fixed bottom-4 right-4 z-30 max-w-xs w-full shadow-xl rounded-xl bg-base-100 border border-base-content/15 p-3">
+                <div class="flex justify-between items-center mb-1.5">
+                    <span class="text-xs font-semibold uppercase tracking-wider opacity-70">Shipping Progress</span>
+                    <button type="button" class="btn btn-ghost btn-xs btn-circle" aria-label="Dismiss" @click="dismissed = true">&times;</button>
+                </div>
+                <FreeShippingNudge :cart="store.cart.value" />
+            </div>
+        `,
+    };
+
     const FreeShippingNudge = {
         name: 'FreeShippingNudge',
         components: { AppIcon },
@@ -340,11 +425,38 @@
 
     const SiteNavbar = {
         name: 'SiteNavbar',
-        components: { AppIcon, RegionSelector },
+        components: { AppIcon, RegionSelector, LocaleSelector },
         setup() {
             const store = inject('storeState');
+            const storeClient = inject('storeClient', null);
             const appConfig = inject('appConfig', {});
             const isDark = ref(typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') !== 'nord');
+            const searchOpen = ref(false);
+            const searchQuery = ref('');
+            const searchHits = ref([]);
+            const searching = ref(false);
+            let searchTimer = null;
+
+            function onSearchInput() {
+                if (searchTimer) clearTimeout(searchTimer);
+                const q = searchQuery.value.trim();
+                if (!q) {
+                    searchHits.value = [];
+                    return;
+                }
+                searchTimer = setTimeout(async () => {
+                    if (!storeClient) return;
+                    searching.value = true;
+                    try {
+                        const res = await storeClient.fetchProducts({ q, limit: 6 });
+                        searchHits.value = res.products || [];
+                    } catch (_) {
+                        searchHits.value = [];
+                    } finally {
+                        searching.value = false;
+                    }
+                }, 250);
+            }
 
             function onToggleTheme() {
                 if (typeof window !== 'undefined' && typeof window.toggleTheme === 'function') {
@@ -353,7 +465,7 @@
                 }
             }
 
-            return { store, appConfig, isDark, onToggleTheme };
+            return { store, appConfig, isDark, onToggleTheme, searchOpen, searchQuery, searchHits, searching, onSearchInput };
         },
         template: `
             <nav class="navbar glass-surface w-full fixed top-0 left-0 right-0 z-40 navbar-persistent" aria-label="Main Navigation">
@@ -383,9 +495,24 @@
                 </div>
 
                 <div class="flex-none flex items-center gap-2 ml-2">
-                    <div class="hidden md:block">
+                    <button
+                        type="button"
+                        class="btn btn-ghost btn-sm gap-1"
+                        aria-label="Open Search"
+                        @click="searchOpen = !searchOpen"
+                    >
+                        <AppIcon name="search" icon-class="w-4 h-4" />
+                        <span class="hidden xl:inline">Search</span>
+                    </button>
+
+                    <div class="hidden md:flex items-center gap-1.5">
                         <RegionSelector />
+                        <LocaleSelector />
                     </div>
+
+                    <router-link to="/account" class="btn btn-ghost btn-sm hidden sm:inline-flex no-underline">
+                        Account
+                    </router-link>
 
                     <button
                         type="button"
@@ -412,6 +539,40 @@
                         <AppIcon v-if="isDark" name="sun" icon-class="h-5 w-5 fill-transparent stroke-accent group-hover:fill-accent transition-all duration-200" />
                         <AppIcon v-else name="moon" icon-class="h-5 w-5 fill-transparent stroke-accent group-hover:fill-accent transition-all duration-200" />
                     </button>
+                </div>
+
+                <div v-if="searchOpen" class="fixed inset-x-0 top-16 z-50 bg-base-100 border-b border-base-content/10 shadow-xl p-4">
+                    <div class="max-w-3xl mx-auto space-y-3">
+                        <div class="flex gap-2">
+                            <input
+                                v-model="searchQuery"
+                                type="search"
+                                placeholder="Search products..."
+                                class="input input-bordered input-sm flex-1"
+                                @input="onSearchInput"
+                            />
+                            <router-link :to="'/search?q=' + encodeURIComponent(searchQuery)" class="btn btn-sm btn-primary no-underline" @click="searchOpen = false">
+                                View All
+                            </router-link>
+                            <button type="button" class="btn btn-sm btn-ghost" @click="searchOpen = false">&times;</button>
+                        </div>
+                        <div v-if="searching" class="text-xs opacity-60">Searching...</div>
+                        <div v-else-if="searchHits.length" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <router-link
+                                v-for="hit in searchHits"
+                                :key="hit.id"
+                                :to="'/products/' + hit.handle"
+                                class="flex items-center gap-3 p-2 rounded-lg hover:bg-base-200 no-underline text-base-content"
+                                @click="searchOpen = false"
+                            >
+                                <img :src="hit.thumbnail" :alt="hit.title" class="w-10 h-10 rounded object-cover" />
+                                <div class="min-w-0 flex-1">
+                                    <div class="font-medium text-sm truncate">{{ hit.title }}</div>
+                                    <div class="text-xs text-accent">{{ hit.formatted_price }}</div>
+                                </div>
+                            </router-link>
+                        </div>
+                    </div>
                 </div>
             </nav>
         `,
@@ -452,7 +613,7 @@
 
     const SiteFooter = {
         name: 'SiteFooter',
-        components: { RegionSelector },
+        components: { RegionSelector, LocaleSelector },
         setup() {
             const appConfig = inject('appConfig', {});
             return { appConfig };
@@ -463,7 +624,12 @@
                     <nav aria-label="Store & Policy Links">
                         <ul class="text-base-content text-sm flex gap-6 flex-row flex-wrap justify-center items-center">
                             <li><router-link to="/store" class="font-medium hover:text-secondary transition-colors no-underline">Store</router-link></li>
-                            <li><router-link to="/collections/summer-essentials" class="font-medium hover:text-secondary transition-colors no-underline">Collections</router-link></li>
+                            <li v-for="col in (appConfig.collections || [])" :key="col.id">
+                                <router-link :to="'/collections/' + col.handle" class="font-medium hover:text-secondary transition-colors no-underline">{{ col.title }}</router-link>
+                            </li>
+                            <li v-for="cat in (appConfig.categories || []).filter(c => !c.parent_category_id)" :key="cat.id">
+                                <router-link :to="'/categories/' + cat.handle" class="font-medium hover:text-secondary transition-colors no-underline">{{ cat.name }}</router-link>
+                            </li>
                             <li><router-link to="/shipping" class="font-medium hover:text-secondary transition-colors no-underline">Shipping</router-link></li>
                             <li><router-link to="/returns" class="font-medium hover:text-secondary transition-colors no-underline">Returns</router-link></li>
                             <li><router-link to="/faq" class="font-medium hover:text-secondary transition-colors no-underline">FAQ</router-link></li>
@@ -472,7 +638,10 @@
                             <li><router-link to="/terms" class="font-medium hover:text-secondary transition-colors no-underline">Terms</router-link></li>
                         </ul>
                     </nav>
-                    <RegionSelector />
+                    <div class="flex flex-wrap items-center justify-center gap-3">
+                        <RegionSelector />
+                        <LocaleSelector />
+                    </div>
                     <p class="opacity-60">&copy; {{ appConfig.currentYear || new Date().getFullYear() }} {{ appConfig.siteName || 'Pocket Store' }}. Powered by PocketPages, Vue.js &amp; Medusa.</p>
                 </div>
             </footer>
@@ -535,53 +704,64 @@
             pageKey: { type: String, required: true },
         },
         setup(props) {
-            const PAGES = {
-                shipping: {
-                    heading: 'Shipping & Delivery',
-                    sections: [
-                        { title: 'Processing & Handling', body: 'All orders are packed and dispatched within 0 to 1 business days from our fulfillment center.' },
-                        { title: 'Transit Times & Rates', body: 'Standard shipping is a flat $10 rate (2-3 business days) and Express shipping is $20 (1-2 business days). Orders over $100 qualify for free standard shipping.' },
-                        { title: 'International Regions', body: 'Switch your region in the navbar or footer to view local currency pricing (USD, EUR, DKK).' },
-                    ],
-                },
-                returns: {
-                    heading: 'Returns & Exchanges',
-                    sections: [
-                        { title: '30-Day Return Window', body: 'You may return any item within 30 days of delivery for a full refund or exchange, provided it is in original, unworn condition.' },
-                        { title: 'Free Returns', body: 'Return shipping is complimentary on eligible orders. Sign in to your account order history to initiate a return or order transfer.' },
-                    ],
-                },
-                contact: {
-                    heading: 'Contact Us',
-                    sections: [
-                        { title: 'Customer Support', body: 'Need help with sizing, an existing order, or an order transfer? Reach out to support@pocketstore.example and we will respond within 1 business day.' },
-                        { title: 'Order Inquiries', body: 'Please include your Order ID (e.g. #1001) when contacting us about shipping updates or returns.' },
-                    ],
-                },
-                faq: {
-                    heading: 'Frequently Asked Questions',
-                    sections: [
-                        { title: 'How fast is shipping?', body: 'Orders are processed within 0-1 business days and typically arrive in 2-3 business days. Free shipping is available on orders over $100.' },
-                        { title: 'What is your return policy?', body: 'We offer a 30-day return window on all unworn, unwashed items with original tags attached.' },
-                        { title: 'Which promo codes are available?', body: 'Try WELCOME10 for 10% off, SAVE20 for 20% off, or FREESHIP for complimentary shipping.' },
-                    ],
-                },
-                privacy: {
-                    heading: 'Privacy Policy',
-                    sections: [
-                        { title: 'Analytics & Telemetry', body: 'This site uses Google Analytics 4 with IP anonymization enabled and Google Signals disabled.' },
-                        { title: 'Cookies & Local Storage', body: 'Functional cookies store your theme preference, active cart ID, selected region, and customer session.' },
-                    ],
-                },
-                terms: {
-                    heading: 'Terms of Service',
-                    sections: [
-                        { title: 'Orders & Pricing', body: 'All prices are displayed in your selected region currency.' },
-                        { title: 'Acceptable Use', body: 'You may browse, purchase, and share product links.' },
-                    ],
-                },
-            };
-            const page = computed(() => PAGES[props.pageKey] || PAGES.faq);
+            const store = inject('storeState');
+            const policies = computed(() => store.region.value?.metadata || {});
+            const currency = computed(() => String(store.region.value?.currency_code || 'usd').toUpperCase());
+            const PAGES = computed(() => {
+                const p = policies.value;
+                const handling = `${p.handling_days_min ?? 0}-${p.handling_days_max ?? 1}`;
+                const transit = `${p.transit_days_min ?? 2}-${p.transit_days_max ?? 3}`;
+                const shipRate = `${p.shipping_rate ?? 10} ${currency.value}`;
+                const retDays = p.return_window_days ?? 30;
+                const freeRet = p.free_returns === true || p.free_returns === 'true';
+                return {
+                    shipping: {
+                        heading: 'Shipping & Delivery',
+                        sections: [
+                            { title: 'Processing & Handling', body: `All orders are packed and dispatched within ${handling} business days from our fulfillment center.` },
+                            { title: 'Transit Times & Rates', body: `Standard shipping is a flat ${shipRate} rate (${transit} business days). Orders over 100 ${currency.value} qualify for free standard shipping.` },
+                            { title: 'International Regions', body: 'Switch your region in the navbar or footer to view local currency pricing (USD, EUR, DKK).' },
+                        ],
+                    },
+                    returns: {
+                        heading: 'Returns & Exchanges',
+                        sections: [
+                            { title: `${retDays}-Day Return Window`, body: `You may return any item within ${retDays} days of delivery for a full refund or exchange, provided it is in original, unworn condition.` },
+                            { title: freeRet ? 'Free Returns' : 'Return Shipping', body: freeRet ? 'Return shipping is complimentary on eligible orders. Sign in to your account order history to initiate a return or order transfer.' : 'Return shipping is the customer’s responsibility unless the item arrived damaged or defective.' },
+                        ],
+                    },
+                    contact: {
+                        heading: 'Contact Us',
+                        sections: [
+                            { title: 'Customer Support', body: 'Need help with sizing, an existing order, or an order transfer? Reach out to support@pocketstore.example and we will respond within 1 business day.' },
+                            { title: 'Order Inquiries', body: 'Please include your Order ID (e.g. #1001) when contacting us about shipping updates or returns.' },
+                        ],
+                    },
+                    faq: {
+                        heading: 'Frequently Asked Questions',
+                        sections: [
+                            { title: 'How fast is shipping?', body: `Orders are processed within ${handling} business days and typically arrive in ${transit} business days.` },
+                            { title: 'What is your return policy?', body: `We offer a ${retDays}-day return window on all unworn, unwashed items with original tags attached.` },
+                            { title: 'Which promo codes are available?', body: 'Try WELCOME10 for 10% off, SAVE20 for 20% off, or FREESHIP for complimentary shipping.' },
+                        ],
+                    },
+                    privacy: {
+                        heading: 'Privacy Policy',
+                        sections: [
+                            { title: 'Analytics & Telemetry', body: 'This site uses Google Analytics 4 with IP anonymization enabled and Google Signals disabled.' },
+                            { title: 'Cookies & Local Storage', body: 'Functional cookies store your theme preference, active cart ID, selected region, and customer session.' },
+                        ],
+                    },
+                    terms: {
+                        heading: 'Terms of Service',
+                        sections: [
+                            { title: 'Orders & Pricing', body: 'All prices are displayed in your selected region currency.' },
+                            { title: 'Acceptable Use', body: 'You may browse, purchase, and share product links.' },
+                        ],
+                    },
+                };
+            });
+            const page = computed(() => PAGES.value[props.pageKey] || PAGES.value.faq);
             return { page };
         },
         template: `
@@ -611,6 +791,9 @@
     global.StoreComponents = {
         AppIcon,
         RegionSelector,
+        LocaleSelector,
+        CartMismatchBanner,
+        FreeShippingPopup,
         FreeShippingNudge,
         ProductCard,
         PromoCodeForm,

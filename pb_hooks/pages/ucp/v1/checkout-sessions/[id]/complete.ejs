@@ -1,15 +1,18 @@
 <script server>
-    const { completeCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { ucpCompleteCheckout, ucpError, withIdempotency } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
-    const sessionId = String(params?.id || '').trim()
+    const origin = getRequestOrigin(api)
+    const id = String(params?.id || '').trim()
+    response.header('Cache-Control', 'no-store')
+
     try {
-        const order = completeCart(sessionId)
-        response.json(200, {
-            id: sessionId,
-            status: 'completed',
-            order,
-        })
+        const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        const headers = typeof request?.headers === 'function' ? request.headers() : request?.headers || {}
+        const idemKey = headers['idempotency-key'] || headers['Idempotency-Key'] || ''
+        const result = withIdempotency(idemKey, () => ucpCompleteCheckout(id, body, origin))
+        response.json(200, result)
     } catch (err) {
-        response.json(400, { error: err?.message || 'Could not complete checkout session' })
+        response.json(400, ucpError('checkout_failed', err?.message || 'Failed to complete checkout'))
     }
 </script>

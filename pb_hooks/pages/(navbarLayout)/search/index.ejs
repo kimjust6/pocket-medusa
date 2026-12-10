@@ -3,4 +3,11 @@
     const catalog = prepareCatalogViewData(api, data, { type: 'search', heading: 'Search Products', path: '/search' })
 </script>
 
+<section class="max-w-6xl mx-auto px-4 md:px-8 pt-8 not-prose">
+    <form method="get" action="/search" toolname="search_products" class="flex gap-2 max-w-xl">
+        <input type="search" name="q" value="<%= catalog.q || '' %>" placeholder="Search products..." class="input input-bordered w-full" />
+        <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+</section>
+
 <%- include("store-ssr.ejs", { heading: catalog.q ? `Search: ${catalog.q}` : 'Search Products', products: catalog.products }) %>

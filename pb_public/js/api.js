@@ -64,6 +64,11 @@
             fetchRegions: () => requestJson('/api/store/regions'),
             setRegion: (countryOrRegionId) =>
                 requestJson('/api/store/regions', { method: 'POST', body: { region_id: countryOrRegionId } }),
+            fetchLocales: () => requestJson('/api/store/locales'),
+            setLocale: (locale) =>
+                requestJson('/api/store/locales', { method: 'POST', body: { locale } }),
+            fetchPaymentProviders: (regionId) =>
+                requestJson(`/api/store/payment-providers${buildQuery({ region_id: regionId })}`),
             fetchCart: () => requestJson('/api/store/cart'),
             cartAction: (action, payload = {}) =>
                 requestJson('/api/store/cart', { method: 'POST', body: { action, ...payload } }),

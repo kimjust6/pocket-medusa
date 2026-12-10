@@ -1,22 +1,60 @@
 <script server>
-    const { prepareProductViewData } = require(`${__hooks}/pages/utils/store.js`)
-    const resolved = prepareProductViewData(api, data, params?.handle)
+    const { formatProductMarkdown, getProductByHandle } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { prepareProductViewData, getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
+
+    const rawHandle = String(params?.handle || '').trim()
+    const headers = typeof request?.headers === 'function' ? request.headers() : request?.headers || {}
+    const acceptKey = Object.keys(headers).find((k) => k.toLowerCase() === 'accept')
+    const accept = String(acceptKey ? headers[acceptKey] : '').toLowerCase()
+    const wantsMarkdown = rawHandle.endsWith('.md') || accept.includes('text/markdown')
+
+    let servedMarkdown = false
+    let resolved = null
+
+    if (wantsMarkdown) {
+        const cleanHandle = rawHandle.replace(/\.md$/i, '')
+        const session = getStoreSession(api)
+        const mdResolved = getProductByHandle(cleanHandle, { region_id: session.region.id })
+        response.header('Content-Type', 'text/markdown; charset=utf-8')
+        response.header('Vary', 'Accept')
+        if (!mdResolved) {
+            response.html(404, '# Not Found\n\nProduct not found.')
+        } else {
+            response.header('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=600')
+            response.html(200, formatProductMarkdown(mdResolved.product, getRequestOrigin(api), mdResolved.region))
+        }
+        servedMarkdown = true
+    } else {
+        response.header('Vary', 'Accept, Cookie')
+        resolved = prepareProductViewData(api, data, rawHandle)
+    }
 </script>
 
-<% if (!resolved) { %>
-    <%- include("pagenotfound.ejs") %>
-<% } else { const product = resolved.product; %>
-    <section class="max-w-6xl mx-auto px-4 md:px-8 py-10 not-prose">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <div class="glass-card rounded-2xl overflow-hidden border border-base-content/10">
-                <img src="<%= product.thumbnail %>" alt="<%= product.title %>" class="w-full aspect-square object-cover" />
+<% if (!servedMarkdown) { %>
+    <% if (!resolved) { %>
+        <%- include("pagenotfound.ejs") %>
+    <% } else { const product = resolved.product; const defaultVariant = product.variants?.[0]; %>
+        <section class="max-w-6xl mx-auto px-4 md:px-8 py-10 not-prose">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div class="glass-card rounded-2xl overflow-hidden border border-base-content/10">
+                    <img src="<%= product.thumbnail %>" alt="<%= product.title %>" class="w-full aspect-square object-cover" />
+                </div>
+                <div class="flex flex-col gap-4">
+                    <h1 class="text-3xl font-bold text-base-content"><%= product.title %></h1>
+                    <p class="text-base opacity-75"><%= product.subtitle %></p>
+                    <div class="text-2xl font-bold text-accent"><%= product.formatted_price %></div>
+                    <p class="text-sm opacity-80 leading-relaxed"><%= product.description %></p>
+                    <% if (defaultVariant) { %>
+                        <form method="post" action="/cart/add" class="flex items-center gap-3 pt-2">
+                            <input type="hidden" name="product_id" value="<%= product.id %>" />
+                            <input type="hidden" name="variant_id" value="<%= defaultVariant.id %>" />
+                            <input type="number" name="quantity" value="1" min="1" max="100" class="input input-bordered w-20" />
+                            <button type="submit" class="btn btn-primary">Add to Cart</button>
+                        </form>
+                    <% } %>
+                </div>
             </div>
-            <div class="flex flex-col gap-4">
-                <h1 class="text-3xl font-bold text-base-content"><%= product.title %></h1>
-                <p class="text-base opacity-75"><%= product.subtitle %></p>
-                <div class="text-2xl font-bold text-accent"><%= product.formatted_price %></div>
-                <p class="text-sm opacity-80 leading-relaxed"><%= product.description %></p>
-            </div>
-        </div>
-    </section>
+        </section>
+    <% } %>
 <% } %>

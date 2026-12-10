@@ -3,6 +3,9 @@ const assert = require("node:assert/strict");
 
 const medusa = require("../pb_hooks/pages/utils/medusa.js");
 const store = require("../pb_hooks/pages/utils/store.js");
+const storePolicies = require("../pb_hooks/pages/utils/store-policies.js");
+const structuredData = require("../pb_hooks/pages/utils/product-structured-data.js");
+const ucp = require("../pb_hooks/pages/utils/ucp.js");
 const { formatMoney, getPercentageDiff } = require("../pb_hooks/pages/utils/format.js");
 require("../pb_public/js/api.js");
 
@@ -146,11 +149,18 @@ describe("e-commerce store & medusa helpers", () => {
         assert.ok(llms.includes("# Pocket Store"));
         assert.ok(llms.includes("/ucp/v1/catalog/search"));
 
-        const ucp = medusa.buildUcpManifest("https://store.example");
-        assert.equal(ucp.ucp.services["dev.ucp.shopping"].rest.endpoint, "https://store.example/ucp/v1");
+        const ucpManifest = medusa.buildUcpManifest("https://store.example");
+        assert.equal(ucpManifest.ucp.version, "2026-08-25");
+        assert.ok(Array.isArray(ucpManifest.ucp.services["dev.ucp.shopping"]));
+        assert.equal(ucpManifest.ucp.services["dev.ucp.shopping"].find((s) => s.transport === "mcp").endpoint, "https://store.example/ucp/mcp");
+        assert.equal(ucpManifest.ucp.services["dev.ucp.shopping"].find((s) => s.transport === "rest").endpoint, "https://store.example/ucp/v1");
+        assert.ok(ucpManifest.ucp.capabilities["dev.ucp.shopping.permalink"]);
+
+        const b64Decoded = medusa.parseBuyItemsParam("~dmFyXzFfMQ:2");
+        assert.deepEqual(b64Decoded, [{ variant_id: "var_1_1", quantity: 2 }]);
     });
 
-    it("computes flattened option_values, catalog priceRange facet, and proxies to Medusa when key is set", () => {
+    it("computes flattened option_values and catalog priceRange facet", () => {
         const optionVals = medusa.toOptionValues([
             { title: "Size", values: [{ value: "S" }, { value: "M" }] },
             { title: "Color", values: [{ value: "Black" }] },
@@ -161,38 +171,6 @@ describe("e-commerce store & medusa helpers", () => {
         assert.ok(catalog.facets.priceRange);
         assert.ok(catalog.facets.priceRange.min > 0);
         assert.ok(catalog.facets.priceRange.max >= catalog.facets.priceRange.min);
-
-        const prevKey = process.env.MEDUSA_PUBLISHABLE_KEY;
-        process.env.MEDUSA_PUBLISHABLE_KEY = "pk_test_123";
-        try {
-            const remoteRes = medusa.listProducts(
-                { q: "shirt" },
-                {
-                    httpSend: (req) => {
-                        assert.equal(req.headers["x-publishable-api-key"], "pk_test_123");
-                        assert.ok(req.url.includes("/store/products?"));
-                        return {
-                            statusCode: 200,
-                            json: {
-                                count: 1,
-                                products: [
-                                    {
-                                        id: "prod_remote_1",
-                                        handle: "remote-shirt",
-                                        title: "Remote Shirt",
-                                        variants: [{ id: "var_r_1", title: "M", base_price_usd: 45, base_original_usd: 45 }],
-                                    },
-                                ],
-                            },
-                        };
-                    },
-                }
-            );
-            assert.equal(remoteRes.products[0].id, "prod_remote_1");
-        } finally {
-            if (prevKey === undefined) delete process.env.MEDUSA_PUBLISHABLE_KEY;
-            else process.env.MEDUSA_PUBLISHABLE_KEY = prevKey;
-        }
     });
 
     it("builds store SSR view models and JSON-LD layout context", () => {
@@ -204,7 +182,13 @@ describe("e-commerce store & medusa helpers", () => {
         const prodView = store.prepareProductViewData({}, data, "classic-black-tee");
         assert.equal(prodView.type, "product");
         const layoutCtx = store.buildStoreLayoutContext(data);
-        assert.ok(layoutCtx.jsonLd["@graph"].some((g) => g["@type"] === "Product"));
+        const prodLd = layoutCtx.jsonLd["@graph"].find((g) => g["@type"] === "ProductGroup" || g["@type"] === "Product");
+        assert.ok(prodLd);
+        assert.equal(prodLd["@type"], "ProductGroup");
+        assert.ok(prodLd.hasVariant.length > 1);
+        assert.ok(prodLd.hasVariant[0].offers.shippingDetails);
+        assert.ok(prodLd.hasVariant[0].offers.hasMerchantReturnPolicy);
+        assert.ok(!structuredData.toJsonLd({ x: "</script>" }).includes("</script>"));
     });
 
     it("provides frontend StoreApi client", async () => {
@@ -294,5 +278,72 @@ describe("e-commerce store & medusa helpers", () => {
         const cart = medusa.addLineItem("cart_pb_1", "var_pb_1", 2, "reg_us", deps);
         assert.equal(cart.subtotal, 180);
         assert.equal(db.store_carts.length, 1);
+    });
+
+    it("supports store policies, locales, payment providers, and option_values filtering", () => {
+        const regions = medusa.listRegions();
+        const policies = storePolicies.getRegionPolicies(regions[0]);
+        assert.ok(policies);
+        assert.equal(policies.returnWindowDays, 30);
+        assert.equal(storePolicies.formatDayRange({ min: 2, max: 3 }), "2-3");
+        assert.ok(storePolicies.buildRegionsReturnPolicies(regions).length > 0);
+
+        assert.ok(medusa.listLocales().length >= 3);
+        assert.ok(medusa.listPaymentProviders("reg_us").some((p) => p.id === "pp_system_default"));
+
+        const filtered = medusa.listProducts({ option_values: "Size:S,Color:Black" });
+        assert.ok(filtered.products.length > 0);
+        assert.ok(filtered.products.every((p) => p.option_values.includes("Size:S") && p.option_values.includes("Color:Black")));
+    });
+
+    it("handles UCP v1 operations and MCP JSON-RPC requests", () => {
+        const initRes = ucp.handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize" }, "https://store.example");
+        assert.equal(initRes.result.serverInfo.version, ucp.UCP_VERSION);
+
+        const listRes = ucp.handleMcpRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" }, "https://store.example");
+        assert.equal(listRes.result.tools.length, 12);
+
+        const searchRes = ucp.handleMcpRequest(
+            { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search_catalog", arguments: { query: "tee" } } },
+            "https://store.example"
+        );
+        assert.ok(searchRes.result.structuredContent.items.length > 0);
+
+        const createdCart = ucp.ucpCreateCart({ line_items: [{ item: { id: "var_1_1" }, quantity: 2 }] }, "https://store.example");
+        assert.equal(createdCart.line_items[0].quantity, 2);
+
+        const canceled = ucp.ucpCancelCart(createdCart.id);
+        assert.equal(canceled.status, "canceled");
+    });
+
+    it("supports email verification, strict order transfer token checks, and quantity caps", () => {
+        const reg = medusa.registerCustomer({
+            email: `verify_${Date.now()}@example.com`,
+            password: "secret",
+            first_name: "Ver",
+            last_name: "User",
+            require_verification: true,
+        });
+        assert.equal(reg.verification_required, true);
+        assert.ok(reg.verification_token);
+        assert.throws(() => medusa.loginCustomer({ email: reg.customer.email, password: "secret" }), /verification required/i);
+
+        const confirmed = medusa.confirmEmailVerification(reg.verification_token);
+        assert.ok(confirmed.token);
+        assert.equal(confirmed.customer.verified, true);
+        medusa.logoutCustomer(confirmed.token);
+
+        const cart = medusa.getOrCreateCart(null, "reg_us");
+        assert.throws(() => medusa.addLineItem(cart.id, "var_1_1", 101), /Insufficient inventory|Maximum quantity/);
+        medusa.addLineItem(cart.id, "var_1_1", 1);
+        medusa.updateCartAddresses(cart.id, {
+            email: "owner@example.com",
+            shipping_address: { first_name: "A", last_name: "B", address_1: "1 St", city: "NY", postal_code: "10001", country_code: "us" },
+        });
+        const order = medusa.completeCart(cart.id);
+        assert.throws(() => medusa.acceptOrderTransfer(order.id, "", "hacker@example.com"), /Invalid order transfer token/);
+        const accepted = medusa.acceptOrderTransfer(order.id, order.transfer_token, "new@example.com");
+        assert.equal(accepted.transfer_status, "accepted");
+        assert.throws(() => medusa.declineOrderTransfer(order.id, order.transfer_token), /already been accepted/);
     });
 });

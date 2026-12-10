@@ -1,13 +1,21 @@
 <script server>
-    const { getProductByHandle } = require(`${__hooks}/pages/utils/medusa.js`)
-    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { ucpCatalogLookup, ucpError } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
-    const session = getStoreSession(api)
-    const handle = String(params?.handle || params?.id || '').trim()
-    const resolved = getProductByHandle(handle, { region_id: params?.region_id || session.region.id })
-    if (!resolved) {
-        response.json(404, { error: 'Product not found' })
-    } else {
-        response.json(200, { item: resolved.product })
+    const origin = getRequestOrigin(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    try {
+        let input = {}
+        if (method === 'POST') {
+            input = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } else {
+            const id = String(params?.id || params?.handle || '').trim()
+            input = { ids: id ? [id] : [], context: { address_country: params?.country_code || 'us' } }
+        }
+        response.json(200, ucpCatalogLookup(input, origin))
+    } catch (err) {
+        response.json(400, ucpError('invalid_request', err?.message || 'Lookup failed'))
     }
 </script>

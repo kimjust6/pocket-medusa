@@ -9,19 +9,35 @@ const SITE_NAVIGATION = [
     { title: "Account", url: "/account" },
 ];
 
-const MEDUSA_BACKEND_URL = (typeof process !== "undefined" && process?.env?.MEDUSA_BACKEND_URL) || "http://localhost:9000";
-const MEDUSA_PUBLISHABLE_KEY = (typeof process !== "undefined" && process?.env?.MEDUSA_PUBLISHABLE_KEY) || "";
 const DEFAULT_REGION_CODE = (typeof process !== "undefined" && process?.env?.DEFAULT_REGION) || "us";
+const DEFAULT_LOCALE = (typeof process !== "undefined" && process?.env?.DEFAULT_LOCALE) || "en-US";
 const FREE_SHIPPING_THRESHOLD = Number((typeof process !== "undefined" && process?.env?.FREE_SHIPPING_THRESHOLD) || 100);
+const MAX_LINE_ITEM_QUANTITY = 100;
 
 const DEFAULT_REGION_STORE_POLICIES = {
     return_window_days: 30,
-    free_returns: true,
+    free_returns: false,
     shipping_rate: 10,
     handling_days_min: 0,
     handling_days_max: 1,
     transit_days_min: 2,
     transit_days_max: 3,
+};
+
+const STORE_LOCALES = [
+    { code: "en-US", name: "English (US)" },
+    { code: "fr-FR", name: "Français" },
+    { code: "de-DE", name: "Deutsch" },
+    { code: "da-DK", name: "Dansk" },
+    { code: "es-ES", name: "Español" },
+];
+
+const PAYMENT_INFO_MAP = {
+    pp_stripe_stripe: { id: "pp_stripe_stripe", title: "Credit Card (Stripe)", isStripe: true },
+    "pp_stripe-ideal_stripe": { id: "pp_stripe-ideal_stripe", title: "iDEAL", isStripe: true },
+    pp_adyen_adyen: { id: "pp_adyen_adyen", title: "Adyen", isAdyen: true },
+    pp_paypal_paypal: { id: "pp_paypal_paypal", title: "PayPal", isPaypal: true },
+    pp_system_default: { id: "pp_system_default", title: "Manual / Test Payment", isManual: true },
 };
 
 const STORE_PROMO_CODES = {
@@ -162,10 +178,12 @@ module.exports = {
     IMAGE_SIZES,
     HERO_CARDS,
     STATIC_PAGES,
-    MEDUSA_BACKEND_URL,
-    MEDUSA_PUBLISHABLE_KEY,
     DEFAULT_REGION_CODE,
+    DEFAULT_LOCALE,
     FREE_SHIPPING_THRESHOLD,
+    MAX_LINE_ITEM_QUANTITY,
     DEFAULT_REGION_STORE_POLICIES,
+    STORE_LOCALES,
+    PAYMENT_INFO_MAP,
     STORE_PROMO_CODES,
 };

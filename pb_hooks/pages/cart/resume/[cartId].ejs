@@ -2,9 +2,20 @@
     const { getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
     const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
 
+    response.header('Cache-Control', 'no-store')
+    response.header('Referrer-Policy', 'no-referrer')
+
     const session = getStoreSession(api)
     const cartId = String(params?.cartId || '').trim()
-    const cart = getOrCreateCart(cartId, session.region.id)
-    setCookieHeader(api, 'cart_id', cart.id)
-    response.redirect('/cart', 302)
+    if (!cartId) {
+        response.json(404, { error: 'Cart not found' })
+    } else {
+        const cart = getOrCreateCart(cartId, session.region.id)
+        if (cart.completed_at || cart.metadata?.ucp_canceled) {
+            response.json(410, { error: 'Cart is no longer active' })
+        } else {
+            setCookieHeader(api, 'cart_id', cart.id)
+            response.redirect('/checkout', 303)
+        }
+    }
 </script>

@@ -20,6 +20,8 @@
         const { useRouteLoader, useDebouncedSearch, createStoreState } = window.StoreComposables;
         const {
             AppIcon,
+            CartMismatchBanner,
+            FreeShippingPopup,
             FreeShippingNudge,
             ProductCard,
             PromoCodeForm,
@@ -59,6 +61,7 @@
                 const featuredProducts = ref([]);
                 const saleProducts = ref([]);
                 const collections = ref(appConfig.collections || []);
+                const collectionRails = ref([]);
 
                 async function loadHome() {
                     await runLoad({
@@ -81,12 +84,27 @@
                             return feat;
                         },
                     });
+                    // Load per-collection product rails
+                    const cols = (collections.value || []).slice(0, 3);
+                    if (cols.length) {
+                        const rails = await Promise.all(
+                            cols.map(async (col) => {
+                                const res = await storeClient.fetchProducts({
+                                    collection: col.handle,
+                                    limit: 4,
+                                    region_id: storeState.region.value?.id,
+                                }).catch(() => ({ products: [] }));
+                                return { collection: col, products: res.products || [] };
+                            })
+                        );
+                        collectionRails.value = rails.filter((r) => r.products.length > 0);
+                    }
                 }
 
                 onMounted(loadHome);
                 watch(() => storeState.region.value?.id, () => loadHome());
 
-                return { loading, featuredProducts, saleProducts, collections, appConfig };
+                return { loading, featuredProducts, saleProducts, collections, collectionRails, appConfig };
             },
             template: `
                 <div class="not-prose">
@@ -149,6 +167,16 @@
                             <ProductCard v-for="p in saleProducts" :key="p.id" :product="p" />
                         </div>
                     </section>
+
+                    <section v-for="rail in collectionRails" :key="rail.collection.id" class="max-w-7xl mx-auto px-4 md:px-8 py-8">
+                        <div class="flex items-center justify-between mb-6">
+                            <h2 class="text-2xl font-bold">{{ rail.collection.title }}</h2>
+                            <router-link :to="'/collections/' + rail.collection.handle" class="link link-accent text-sm no-underline">View all &rarr;</router-link>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                            <ProductCard v-for="p in rail.products" :key="p.id" :product="p" />
+                        </div>
+                    </section>
                 </div>
             `,
         };
@@ -165,7 +193,7 @@
                 const { loading, runLoad } = useRouteLoader();
 
                 const products = ref([]);
-                const facets = ref({ categories: [], collections: [], options: [] });
+                const facets = ref({ categories: [], collections: [], labels: [], options: [] });
                 const page = ref(1);
                 const totalPages = ref(1);
                 const count = ref(0);
@@ -175,9 +203,54 @@
                 const selectedCategory = ref(String(route.params.handle && props.mode === 'category' ? route.params.handle : route.query.category || ''));
                 const selectedCollection = ref(String(route.params.handle && props.mode === 'collection' ? route.params.handle : route.query.collection || ''));
                 const selectedOption = ref(String(route.query.option || ''));
+                const selectedTag = ref(String(route.query.tag || ''));
                 const onSaleOnly = ref(route.query.on_sale === 'true');
                 const minPrice = ref(String(route.query.min_price || ''));
                 const maxPrice = ref(String(route.query.max_price || ''));
+
+                const currentCategoryObj = computed(() =>
+                    selectedCategory.value
+                        ? (facets.value.categories || []).find((c) => c.handle === selectedCategory.value || c.id === selectedCategory.value) || null
+                        : null
+                );
+
+                const activeChips = computed(() => {
+                    const chips = [];
+                    if (searchQuery.value) chips.push({ key: 'q', label: `Search: ${searchQuery.value}` });
+                    if (onSaleOnly.value) chips.push({ key: 'on_sale', label: 'On Sale' });
+                    if (props.mode !== 'category' && selectedCategory.value) chips.push({ key: 'category', label: `Category: ${selectedCategory.value}` });
+                    if (props.mode !== 'collection' && selectedCollection.value) chips.push({ key: 'collection', label: `Collection: ${selectedCollection.value}` });
+                    if (selectedOption.value) chips.push({ key: 'option', label: `Option: ${selectedOption.value}` });
+                    if (selectedTag.value) chips.push({ key: 'tag', label: `Label: ${selectedTag.value}` });
+                    if (minPrice.value || maxPrice.value) chips.push({ key: 'price', label: `Price: ${minPrice.value || '0'}–${maxPrice.value || '∞'}` });
+                    return chips;
+                });
+
+                function removeChip(key) {
+                    if (key === 'q') searchQuery.value = '';
+                    else if (key === 'on_sale') onSaleOnly.value = false;
+                    else if (key === 'category') selectedCategory.value = '';
+                    else if (key === 'collection') selectedCollection.value = '';
+                    else if (key === 'option') selectedOption.value = '';
+                    else if (key === 'tag') selectedTag.value = '';
+                    else if (key === 'price') { minPrice.value = ''; maxPrice.value = ''; }
+                    loadCatalog(1, true);
+                }
+
+                function syncUrlParams(targetPage) {
+                    const nextQuery = {};
+                    if (searchQuery.value) nextQuery.q = searchQuery.value;
+                    if (sortBy.value && sortBy.value !== 'created_at') nextQuery.sort = sortBy.value;
+                    if (props.mode !== 'category' && selectedCategory.value) nextQuery.category = selectedCategory.value;
+                    if (props.mode !== 'collection' && selectedCollection.value) nextQuery.collection = selectedCollection.value;
+                    if (selectedOption.value) nextQuery.option = selectedOption.value;
+                    if (selectedTag.value) nextQuery.tag = selectedTag.value;
+                    if (onSaleOnly.value) nextQuery.on_sale = 'true';
+                    if (minPrice.value) nextQuery.min_price = minPrice.value;
+                    if (maxPrice.value) nextQuery.max_price = maxPrice.value;
+                    if (targetPage > 1) nextQuery.page = String(targetPage);
+                    router.replace({ query: nextQuery }).catch(() => {});
+                }
 
                 const heading = computed(() => {
                     if (props.mode === 'collection' && selectedCollection.value) {
@@ -190,7 +263,8 @@
                     return 'All Products';
                 });
 
-                async function loadCatalog(targetPage = 1) {
+                async function loadCatalog(targetPage = 1, syncUrl = false) {
+                    if (syncUrl) syncUrlParams(targetPage);
                     const expectedType = props.mode;
                     await runLoad({
                         tryHydrate: () => {
@@ -211,6 +285,7 @@
                                 category: selectedCategory.value,
                                 collection: selectedCollection.value,
                                 option: selectedOption.value,
+                                tag: selectedTag.value,
                                 on_sale: onSaleOnly.value ? 'true' : '',
                                 min_price: minPrice.value,
                                 max_price: maxPrice.value,
@@ -228,18 +303,19 @@
                     });
                 }
 
-                const { schedule: scheduleSearch } = useDebouncedSearch(() => loadCatalog(1), 350);
+                const { schedule: scheduleSearch } = useDebouncedSearch(() => loadCatalog(1, true), 350);
 
                 function clearFilters() {
                     searchQuery.value = '';
                     selectedCategory.value = props.mode === 'category' ? route.params.handle : '';
                     selectedCollection.value = props.mode === 'collection' ? route.params.handle : '';
                     selectedOption.value = '';
+                    selectedTag.value = '';
                     onSaleOnly.value = false;
                     minPrice.value = '';
                     maxPrice.value = '';
                     sortBy.value = 'created_at';
-                    loadCatalog(1);
+                    loadCatalog(1, true);
                 }
 
                 watch(
@@ -264,9 +340,13 @@
                     selectedCategory,
                     selectedCollection,
                     selectedOption,
+                    selectedTag,
                     onSaleOnly,
                     minPrice,
                     maxPrice,
+                    currentCategoryObj,
+                    activeChips,
+                    removeChip,
                     heading,
                     loadCatalog,
                     scheduleSearch,
@@ -278,6 +358,7 @@
                     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
                         <div>
                             <h1 class="text-3xl font-bold text-base-content">{{ heading }}</h1>
+                            <p v-if="currentCategoryObj && currentCategoryObj.description" class="text-sm opacity-75 mt-1">{{ currentCategoryObj.description }}</p>
                             <p class="text-sm opacity-70">{{ count }} products available</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-3">
@@ -359,6 +440,20 @@
                                     </div>
                                 </div>
 
+                                <div v-if="facets.labels && facets.labels.length">
+                                    <div class="text-xs font-semibold uppercase opacity-60 mb-2">Labels</div>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        <button
+                                            v-for="lbl in facets.labels"
+                                            :key="lbl"
+                                            type="button"
+                                            class="badge badge-sm cursor-pointer py-2.5"
+                                            :class="selectedTag === lbl ? 'badge-secondary' : 'badge-outline'"
+                                            @click="selectedTag = (selectedTag === lbl ? '' : lbl); loadCatalog(1, true)"
+                                        >{{ lbl }}</button>
+                                    </div>
+                                </div>
+
                                 <div>
                                     <div class="text-xs font-semibold uppercase opacity-60 mb-2">Price Range</div>
                                     <div class="flex items-center gap-2">
@@ -372,6 +467,19 @@
                         </aside>
 
                         <div class="lg:col-span-3">
+                            <div v-if="activeChips.length" class="flex flex-wrap items-center gap-2 mb-4">
+                                <span class="text-xs opacity-60">Applied filters:</span>
+                                <button
+                                    v-for="chip in activeChips"
+                                    :key="chip.key"
+                                    type="button"
+                                    class="badge badge-sm badge-accent gap-1.5 cursor-pointer py-2.5"
+                                    @click="removeChip(chip.key)"
+                                >
+                                    <span>{{ chip.label }}</span>
+                                    <span>&times;</span>
+                                </button>
+                            </div>
                             <div v-if="loading && !products.length" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                                 <div v-for="n in 6" :key="n" class="skeleton h-80 rounded-2xl"></div>
                             </div>
@@ -395,6 +503,7 @@
             components: { AppIcon, ProductCard },
             setup() {
                 const route = useRoute();
+                const router = useRouter();
                 const { loading, fetchError, runLoad } = useRouteLoader();
                 const product = ref(null);
                 const relatedProducts = ref([]);
@@ -402,6 +511,8 @@
                 const selectedOptions = ref({});
                 const quantity = ref(1);
                 const adding = ref(false);
+                const actionsRef = ref(null);
+                const showStickyBar = ref(false);
 
                 const selectedVariant = computed(() => {
                     if (!product.value?.variants?.length) return null;
@@ -412,6 +523,13 @@
                     );
                 });
 
+                const galleryImages = computed(() => {
+                    const allImgs = product.value?.images || [];
+                    const vImgs = selectedVariant.value?.images || [];
+                    if (vImgs.length > 0) return vImgs;
+                    return allImgs;
+                });
+
                 const inStock = computed(() => {
                     if (!selectedVariant.value) return false;
                     if (selectedVariant.value.manage_inventory === false || selectedVariant.value.allow_backorder) return true;
@@ -420,13 +538,41 @@
 
                 function initDefaults(prod) {
                     activeImage.value = prod?.thumbnail || prod?.images?.[0]?.url || '';
+                    const vId = String(route.query.v_id || '').trim();
+                    const matchedVariant = vId ? (prod?.variants || []).find((v) => v.id === vId) : null;
                     const opts = {};
+                    if (matchedVariant) {
+                        (matchedVariant.options || []).forEach((vo) => {
+                            const title = vo.option?.title || (prod?.options || []).find((o) => o.id === vo.option_id)?.title;
+                            if (title) opts[title] = vo.value;
+                        });
+                    }
                     (prod?.options || []).forEach((o) => {
-                        if (o.values?.length) opts[o.title] = o.values[0].value;
+                        if (!opts[o.title] && o.values?.length) opts[o.title] = o.values[0].value;
                     });
                     selectedOptions.value = opts;
                     quantity.value = 1;
                 }
+
+                watch(selectedVariant, (v) => {
+                    if (!v) return;
+                    if (v.images?.length) activeImage.value = v.images[0].url;
+                    if (route.query.v_id !== v.id) {
+                        router.replace({ query: { ...route.query, v_id: v.id } }).catch(() => {});
+                    }
+                });
+
+                onMounted(() => {
+                    if (typeof IntersectionObserver !== 'undefined' && actionsRef.value) {
+                        const obs = new IntersectionObserver(
+                            (entries) => {
+                                showStickyBar.value = !entries[0]?.isIntersecting;
+                            },
+                            { threshold: 0.1 }
+                        );
+                        obs.observe(actionsRef.value);
+                    }
+                });
 
                 async function loadProduct() {
                     const handle = route.params.handle;
@@ -468,11 +614,14 @@
                     product,
                     relatedProducts,
                     activeImage,
+                    galleryImages,
                     selectedOptions,
                     selectedVariant,
                     inStock,
                     quantity,
                     adding,
+                    actionsRef,
+                    showStickyBar,
                     handleAddToCart,
                 };
             },
@@ -509,10 +658,10 @@
                                 <div class="glass-card rounded-2xl overflow-hidden border border-base-content/10 aspect-square bg-base-200/40">
                                     <img :src="activeImage || product.thumbnail" :alt="product.title" class="w-full h-full object-cover" />
                                 </div>
-                                <div v-if="product.images && product.images.length > 1" class="flex gap-3">
+                                <div v-if="galleryImages.length > 1" class="flex gap-3">
                                     <button
-                                        v-for="img in product.images"
-                                        :key="img.id"
+                                        v-for="img in galleryImages"
+                                        :key="img.id || img.url"
                                         type="button"
                                         class="w-20 h-20 rounded-xl overflow-hidden border-2 transition-all"
                                         :class="activeImage === img.url ? 'border-accent' : 'border-transparent opacity-70 hover:opacity-100'"
@@ -556,7 +705,7 @@
                                     </div>
                                 </div>
 
-                                <div class="flex items-center gap-4 pt-2">
+                                <div ref="actionsRef" class="flex items-center gap-4 pt-2">
                                     <div class="join border border-base-content/20 rounded-xl">
                                         <button type="button" class="btn btn-md btn-ghost join-item" @click="quantity = Math.max(1, quantity - 1)">-</button>
                                         <span class="px-4 flex items-center font-semibold">{{ quantity }}</span>
@@ -583,9 +732,13 @@
                                         <input type="checkbox" checked />
                                         <div class="collapse-title font-semibold text-sm">Product Information</div>
                                         <div class="collapse-content text-xs space-y-1 opacity-80">
-                                            <div><strong>Material:</strong> {{ product.material }}</div>
-                                            <div><strong>Origin:</strong> {{ product.origin_country }}</div>
-                                            <div><strong>Weight:</strong> {{ product.weight }}g</div>
+                                            <div><strong>Material:</strong> {{ product.material || '-' }}</div>
+                                            <div><strong>Origin:</strong> {{ product.origin_country || '-' }}</div>
+                                            <div><strong>Weight:</strong> {{ product.weight ? product.weight + 'g' : '-' }}</div>
+                                            <div v-if="product.type && product.type.value"><strong>Type:</strong> {{ product.type.value }}</div>
+                                            <div v-if="product.dimensions && (product.dimensions.length || product.dimensions.width || product.dimensions.height)">
+                                                <strong>Dimensions:</strong> {{ product.dimensions.length || 0 }}L &times; {{ product.dimensions.width || 0 }}W &times; {{ product.dimensions.height || 0 }}H
+                                            </div>
                                             <div v-if="selectedVariant"><strong>SKU:</strong> {{ selectedVariant.sku }}</div>
                                         </div>
                                     </div>
@@ -608,7 +761,7 @@
                             </div>
                         </div>
 
-                        <div class="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass-surface border-t border-base-content/10 p-3 flex items-center justify-between gap-3">
+                        <div v-show="showStickyBar" class="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass-surface border-t border-base-content/10 p-3 flex items-center justify-between gap-3">
                             <div class="min-w-0">
                                 <div class="font-bold text-sm truncate">{{ product.title }}</div>
                                 <div class="text-xs text-accent font-semibold">{{ product.formatted_price }}</div>
@@ -631,6 +784,7 @@
             name: 'CartView',
             components: { AppIcon, FreeShippingNudge, PromoCodeForm, CartTotals },
             setup() {
+                const itemError = ref('');
                 onMounted(async () => {
                     const init = storeClient.consumeInitial('cart');
                     if (init) storeState.syncFromPayload(init);
@@ -639,11 +793,28 @@
                         if (res?.cart) storeState.cart.value = res.cart;
                     }
                 });
-                return { store: storeState };
+                async function updateQty(lineItemId, qty) {
+                    itemError.value = '';
+                    try {
+                        await storeState.updateCartItem(lineItemId, qty);
+                    } catch (err) {
+                        itemError.value = err?.message || 'Unable to update item quantity';
+                    }
+                }
+                return { store: storeState, itemError, updateQty };
             },
             template: `
                 <section class="max-w-6xl mx-auto px-4 md:px-8 py-10 not-prose">
                     <h1 class="text-3xl font-bold mb-6">Shopping Cart</h1>
+
+                    <div v-if="!store.customer.value" class="glass-card p-4 rounded-xl border border-base-content/10 mb-6 flex flex-wrap items-center justify-between gap-3">
+                        <div class="text-sm">
+                            <span class="font-semibold">Already have an account?</span>
+                            <span class="opacity-75 ml-1">Sign in for faster checkout and order tracking.</span>
+                        </div>
+                        <router-link to="/account" class="btn btn-sm btn-outline no-underline">Sign In</router-link>
+                    </div>
+                    <div v-if="itemError" class="alert alert-error text-sm mb-4">{{ itemError }}</div>
 
                     <div v-if="!store.cart.value.items || !store.cart.value.items.length" class="glass-card p-12 rounded-2xl text-center border border-base-content/10">
                         <AppIcon name="cart" icon-class="w-12 h-12 mx-auto mb-3 opacity-40" />
@@ -697,20 +868,47 @@
             components: { AppIcon, CartTotals, PromoCodeForm },
             setup() {
                 const router = useRouter();
-                const step = ref(1);
+                const STEP_NAMES = ['address', 'delivery', 'payment', 'review'];
+                function stepFromQuery() {
+                    const s = String(route.query.step || '').toLowerCase();
+                    const idx = STEP_NAMES.indexOf(s);
+                    return idx >= 0 ? idx + 1 : 1;
+                }
+                const step = ref(stepFromQuery());
+                function setStep(n) {
+                    step.value = n;
+                    router.replace({ query: { ...route.query, step: STEP_NAMES[n - 1] || 'address' } }).catch(() => {});
+                }
                 const shippingOptions = ref([]);
+                const paymentProviders = ref([
+                    { id: 'pp_system_default', title: 'Manual / Test Payment' },
+                    { id: 'pp_stripe_stripe', title: 'Credit Card (Stripe Test Mode)' },
+                ]);
                 const selectedShipping = ref('so_standard');
                 const selectedPayment = ref('pp_system_default');
                 const sameAsBilling = ref(true);
+                const acceptedTerms = ref(true);
                 const submitting = ref(false);
-                const error = ref('');
+                const error = ref(route.query.error ? String(route.query.error) : '');
+
+                const regionCountries = computed(() => {
+                    const c = storeState.region.value?.countries;
+                    if (Array.isArray(c) && c.length) return c;
+                    return [
+                        { iso_2: 'us', display_name: 'United States' },
+                        { iso_2: 'ca', display_name: 'Canada' },
+                    ];
+                });
 
                 const form = ref({
                     email: storeState.customer.value?.email || '',
                     first_name: storeState.customer.value?.first_name || '',
                     last_name: storeState.customer.value?.last_name || '',
+                    company: '',
                     address_1: '',
+                    address_2: '',
                     city: '',
+                    province: '',
                     postal_code: '',
                     country_code: storeState.region.value?.countries?.[0]?.iso_2 || 'us',
                     phone: storeState.customer.value?.phone || '',
@@ -719,8 +917,11 @@
                 const billingForm = ref({
                     first_name: '',
                     last_name: '',
+                    company: '',
                     address_1: '',
+                    address_2: '',
                     city: '',
+                    province: '',
                     postal_code: '',
                     country_code: storeState.region.value?.countries?.[0]?.iso_2 || 'us',
                 });
@@ -728,8 +929,11 @@
                 function fillSavedAddress(addr) {
                     form.value.first_name = addr.first_name || form.value.first_name;
                     form.value.last_name = addr.last_name || form.value.last_name;
+                    form.value.company = addr.company || '';
                     form.value.address_1 = addr.address_1 || '';
+                    form.value.address_2 = addr.address_2 || '';
                     form.value.city = addr.city || '';
+                    form.value.province = addr.province || '';
                     form.value.postal_code = addr.postal_code || '';
                     form.value.country_code = addr.country_code || form.value.country_code;
                     form.value.phone = addr.phone || form.value.phone;
@@ -740,10 +944,12 @@
                     if (init) {
                         storeState.syncFromPayload(init);
                         shippingOptions.value = init.shippingOptions || [];
+                        if (init.paymentProviders?.length) paymentProviders.value = init.paymentProviders;
                     } else {
                         const res = await storeClient.fetchCheckout();
                         storeState.syncFromPayload(res);
                         shippingOptions.value = res.shippingOptions || [];
+                        if (res.paymentProviders?.length) paymentProviders.value = res.paymentProviders;
                     }
                     if (storeState.customer.value?.addresses?.length && !form.value.address_1) {
                         fillSavedAddress(storeState.customer.value.addresses[0]);
@@ -761,7 +967,7 @@
                         });
                         if (res.cart) storeState.cart.value = res.cart;
                         if (res.shippingOptions) shippingOptions.value = res.shippingOptions;
-                        step.value = 2;
+                        setStep(2);
                     } catch (err) {
                         error.value = err?.message || 'Could not save address';
                     } finally {
@@ -775,9 +981,23 @@
                     try {
                         const res = await storeClient.checkoutAction('shipping_method', { option_id: selectedShipping.value });
                         if (res.cart) storeState.cart.value = res.cart;
-                        step.value = 3;
+                        setStep(3);
                     } catch (err) {
                         error.value = err?.message || 'Could not save shipping method';
+                    } finally {
+                        submitting.value = false;
+                    }
+                }
+
+                async function savePayment() {
+                    error.value = '';
+                    submitting.value = true;
+                    try {
+                        const res = await storeClient.checkoutAction('payment_session', { provider_id: selectedPayment.value });
+                        if (res.cart) storeState.cart.value = res.cart;
+                        setStep(4);
+                    } catch (err) {
+                        error.value = err?.message || 'Could not initialize payment';
                     } finally {
                         submitting.value = false;
                     }
@@ -787,7 +1007,9 @@
                     error.value = '';
                     submitting.value = true;
                     try {
-                        await storeClient.checkoutAction('payment_session', { provider_id: selectedPayment.value });
+                        if (!storeState.cart.value?.payment_collection) {
+                            await storeClient.checkoutAction('payment_session', { provider_id: selectedPayment.value });
+                        }
                         const res = await storeClient.checkoutAction('complete', {});
                         if (res.cart) storeState.cart.value = res.cart;
                         if (res.order) {
@@ -804,10 +1026,14 @@
                 return {
                     store: storeState,
                     step,
+                    setStep,
                     form,
                     billingForm,
                     sameAsBilling,
+                    acceptedTerms,
+                    regionCountries,
                     shippingOptions,
+                    paymentProviders,
                     selectedShipping,
                     selectedPayment,
                     submitting,
@@ -815,6 +1041,7 @@
                     fillSavedAddress,
                     saveAddresses,
                     saveShipping,
+                    savePayment,
                     placeOrder,
                 };
             },
@@ -834,6 +1061,7 @@
                                 <li class="step" :class="{ 'step-primary': step >= 1 }">Address</li>
                                 <li class="step" :class="{ 'step-primary': step >= 2 }">Delivery</li>
                                 <li class="step" :class="{ 'step-primary': step >= 3 }">Payment</li>
+                                <li class="step" :class="{ 'step-primary': step >= 4 }">Review</li>
                             </ul>
 
                             <div class="glass-card p-6 rounded-2xl border border-base-content/10">
@@ -842,7 +1070,7 @@
                                         <AppIcon name="map-pin" icon-class="w-5 h-5 text-accent" />
                                         1. Shipping Address
                                     </h2>
-                                    <button v-if="step > 1" type="button" class="btn btn-xs btn-ghost" @click="step = 1">Edit</button>
+                                    <button v-if="step > 1" type="button" class="btn btn-xs btn-ghost" @click="setStep(1)">Edit</button>
                                 </div>
 
                                 <div v-if="step === 1">
@@ -863,11 +1091,16 @@
                                         <input v-model="form.email" type="email" required placeholder="Email address" class="input input-bordered input-sm sm:col-span-2" />
                                         <input v-model="form.first_name" type="text" required placeholder="First name" class="input input-bordered input-sm" />
                                         <input v-model="form.last_name" type="text" required placeholder="Last name" class="input input-bordered input-sm" />
+                                        <input v-model="form.company" type="text" placeholder="Company (optional)" class="input input-bordered input-sm sm:col-span-2" />
                                         <input v-model="form.address_1" type="text" required placeholder="Street address" class="input input-bordered input-sm sm:col-span-2" />
+                                        <input v-model="form.address_2" type="text" placeholder="Apartment, suite, etc. (optional)" class="input input-bordered input-sm sm:col-span-2" />
                                         <input v-model="form.city" type="text" required placeholder="City" class="input input-bordered input-sm" />
+                                        <input v-model="form.province" type="text" placeholder="State / Province" class="input input-bordered input-sm" />
                                         <input v-model="form.postal_code" type="text" required placeholder="Postal code" class="input input-bordered input-sm" />
-                                        <input v-model="form.country_code" type="text" required placeholder="Country (e.g. us, ca, dk)" class="input input-bordered input-sm" />
-                                        <input v-model="form.phone" type="text" placeholder="Phone (optional)" class="input input-bordered input-sm" />
+                                        <select v-model="form.country_code" class="select select-bordered select-sm">
+                                            <option v-for="c in regionCountries" :key="c.iso_2" :value="c.iso_2">{{ c.display_name || c.iso_2.toUpperCase() }}</option>
+                                        </select>
+                                        <input v-model="form.phone" type="text" placeholder="Phone (optional)" class="input input-bordered input-sm sm:col-span-2" />
                                         <label class="label cursor-pointer justify-start gap-2 sm:col-span-2 p-0 pt-1">
                                             <input type="checkbox" v-model="sameAsBilling" class="checkbox checkbox-xs checkbox-primary" />
                                             <span class="label-text text-xs">Billing address same as shipping address</span>
@@ -876,9 +1109,15 @@
                                             <div class="sm:col-span-2 text-xs font-semibold uppercase opacity-70">Billing Address</div>
                                             <input v-model="billingForm.first_name" type="text" required placeholder="First name" class="input input-bordered input-sm" />
                                             <input v-model="billingForm.last_name" type="text" required placeholder="Last name" class="input input-bordered input-sm" />
+                                            <input v-model="billingForm.company" type="text" placeholder="Company (optional)" class="input input-bordered input-sm sm:col-span-2" />
                                             <input v-model="billingForm.address_1" type="text" required placeholder="Street address" class="input input-bordered input-sm sm:col-span-2" />
+                                            <input v-model="billingForm.address_2" type="text" placeholder="Apartment, suite, etc." class="input input-bordered input-sm sm:col-span-2" />
                                             <input v-model="billingForm.city" type="text" required placeholder="City" class="input input-bordered input-sm" />
+                                            <input v-model="billingForm.province" type="text" placeholder="State / Province" class="input input-bordered input-sm" />
                                             <input v-model="billingForm.postal_code" type="text" required placeholder="Postal code" class="input input-bordered input-sm" />
+                                            <select v-model="billingForm.country_code" class="select select-bordered select-sm">
+                                                <option v-for="c in regionCountries" :key="c.iso_2" :value="c.iso_2">{{ c.display_name || c.iso_2.toUpperCase() }}</option>
+                                            </select>
                                         </div>
                                         <button type="submit" class="btn btn-primary btn-sm sm:col-span-2 mt-2" :disabled="submitting">Continue to Delivery</button>
                                     </form>
@@ -894,7 +1133,7 @@
                                         <AppIcon name="truck" icon-class="w-5 h-5 text-accent" />
                                         2. Delivery Method
                                     </h2>
-                                    <button v-if="step > 2" type="button" class="btn btn-xs btn-ghost" @click="step = 2">Edit</button>
+                                    <button v-if="step > 2" type="button" class="btn btn-xs btn-ghost" @click="setStep(2)">Edit</button>
                                 </div>
                                 <div v-if="step === 2" class="space-y-3">
                                     <label
@@ -913,20 +1152,45 @@
                             </div>
 
                             <div class="glass-card p-6 rounded-2xl border border-base-content/10">
-                                <h2 class="text-lg font-bold inline-flex items-center gap-2 mb-4">
-                                    <AppIcon name="credit-card" icon-class="w-5 h-5 text-accent" />
-                                    3. Payment &amp; Review
-                                </h2>
+                                <div class="flex items-center justify-between mb-4">
+                                    <h2 class="text-lg font-bold inline-flex items-center gap-2">
+                                        <AppIcon name="credit-card" icon-class="w-5 h-5 text-accent" />
+                                        3. Payment
+                                    </h2>
+                                    <button v-if="step > 3" type="button" class="btn btn-xs btn-ghost" @click="setStep(3)">Edit</button>
+                                </div>
                                 <div v-if="step === 3" class="space-y-4">
-                                    <label class="flex items-center gap-3 p-3 rounded-xl border border-base-content/15 cursor-pointer">
-                                        <input type="radio" name="payment" value="pp_system_default" v-model="selectedPayment" class="radio radio-primary radio-sm" />
-                                        <span class="text-sm font-medium">Manual / Test Payment (Medusa System Default)</span>
+                                    <div v-if="(store.cart.value.total || 0) === 0" class="alert alert-info text-xs">
+                                        No payment required (order total is zero).
+                                    </div>
+                                    <template v-else>
+                                        <label
+                                            v-for="prov in paymentProviders"
+                                            :key="prov.id"
+                                            class="flex items-center gap-3 p-3 rounded-xl border border-base-content/15 cursor-pointer"
+                                        >
+                                            <input type="radio" name="payment" :value="prov.id" v-model="selectedPayment" class="radio radio-primary radio-sm" />
+                                            <span class="text-sm font-medium">{{ prov.title || (prov.id === 'pp_stripe_stripe' ? 'Credit Card (Stripe Test Mode)' : 'Manual / Test Payment') }}</span>
+                                        </label>
+                                    </template>
+                                    <button type="button" class="btn btn-primary btn-sm w-full" :disabled="submitting" @click="savePayment">Continue to Review</button>
+                                </div>
+                            </div>
+
+                            <div class="glass-card p-6 rounded-2xl border border-base-content/10">
+                                <h2 class="text-lg font-bold inline-flex items-center gap-2 mb-4">
+                                    <AppIcon name="check" icon-class="w-5 h-5 text-accent" />
+                                    4. Review &amp; Place Order
+                                </h2>
+                                <div v-if="step === 4" class="space-y-4">
+                                    <p class="text-xs opacity-75">
+                                        By clicking Place Order, you agree to our <router-link to="/terms" class="link">Terms of Service</router-link> and <router-link to="/privacy" class="link">Privacy Policy</router-link>.
+                                    </p>
+                                    <label class="label cursor-pointer justify-start gap-2 p-0">
+                                        <input type="checkbox" v-model="acceptedTerms" class="checkbox checkbox-xs checkbox-primary" />
+                                        <span class="label-text text-xs">I confirm my order details are correct</span>
                                     </label>
-                                    <label class="flex items-center gap-3 p-3 rounded-xl border border-base-content/15 cursor-pointer">
-                                        <input type="radio" name="payment" value="pp_stripe_stripe" v-model="selectedPayment" class="radio radio-primary radio-sm" />
-                                        <span class="text-sm font-medium">Credit Card (Stripe Test Mode)</span>
-                                    </label>
-                                    <button type="button" class="btn btn-primary w-full" :disabled="submitting" @click="placeOrder">
+                                    <button type="button" class="btn btn-primary w-full" :disabled="submitting || !acceptedTerms" @click="placeOrder">
                                         <span v-if="submitting" class="loading loading-spinner loading-sm"></span>
                                         <span v-else>Place Order ({{ store.cart.value.formatted_total }})</span>
                                     </button>
@@ -1044,36 +1308,52 @@
                 const route = useRoute();
                 const order = ref(null);
                 const statusMsg = ref('');
+                const errorMsg = ref('');
+                const pending = ref(false);
 
                 onMounted(async () => {
                     const init = storeClient.consumeInitial('order-transfer');
-                    if (init?.order) order.value = init.order;
-                    else {
+                    if (init) {
+                        if (init.order) order.value = init.order;
+                        if (init.error) errorMsg.value = init.error;
+                        else if (init.action === 'accept') statusMsg.value = 'Order transfer accepted!';
+                        else if (init.action === 'decline') statusMsg.value = 'Order transfer declined.';
+                    } else {
                         const res = await storeClient.fetchOrder(route.params.id).catch(() => null);
                         if (res?.order) order.value = res.order;
+                        else errorMsg.value = 'Order not found';
                     }
                 });
 
                 async function respond(action) {
-                    const res = await storeClient.orderAction(route.params.id, action, {
-                        token: route.params.token,
-                        email: storeState.customer.value?.email,
-                    });
-                    order.value = res.order;
-                    statusMsg.value = action === 'accept_transfer' ? 'Order transfer accepted!' : 'Order transfer declined.';
+                    errorMsg.value = '';
+                    pending.value = true;
+                    try {
+                        const res = await storeClient.orderAction(route.params.id, action, {
+                            token: route.params.token,
+                            email: storeState.customer.value?.email,
+                        });
+                        order.value = res.order;
+                        statusMsg.value = action === 'accept_transfer' ? 'Order transfer accepted!' : 'Order transfer declined.';
+                    } catch (err) {
+                        errorMsg.value = err?.message || 'Unable to process order transfer';
+                    } finally {
+                        pending.value = false;
+                    }
                 }
 
-                return { order, statusMsg, respond };
+                return { order, statusMsg, errorMsg, pending, respond };
             },
             template: `
                 <section class="max-w-2xl mx-auto px-4 py-12 not-prose">
                     <div class="glass-card p-8 rounded-2xl border border-base-content/10 space-y-4">
                         <h1 class="text-2xl font-bold">Order Transfer</h1>
                         <p v-if="order" class="text-sm opacity-80">Order #{{ order.display_id }} &middot; Status: {{ order.transfer_status }}</p>
+                        <div v-if="errorMsg" class="alert alert-error text-sm">{{ errorMsg }}</div>
                         <div v-if="statusMsg" class="alert alert-info text-sm">{{ statusMsg }}</div>
-                        <div class="flex gap-3">
-                            <button type="button" class="btn btn-primary btn-sm" @click="respond('accept_transfer')">Accept Transfer</button>
-                            <button type="button" class="btn btn-outline btn-sm" @click="respond('decline_transfer')">Decline</button>
+                        <div v-if="order && order.transfer_status !== 'accepted' && order.transfer_status !== 'declined'" class="flex gap-3">
+                            <button type="button" class="btn btn-primary btn-sm" :disabled="pending" @click="respond('accept_transfer')">Accept Transfer</button>
+                            <button type="button" class="btn btn-outline btn-sm" :disabled="pending" @click="respond('decline_transfer')">Decline</button>
                         </div>
                     </div>
                 </section>
@@ -1089,19 +1369,54 @@
             setup(props) {
                 const route = useRoute();
                 const authMode = ref('login');
-                const tab = ref(props.initialTab || 'profile');
+                const tab = ref(props.initialTab || 'overview');
                 const orders = ref([]);
                 const error = ref('');
+                const verificationBanner = ref('');
                 const editingAddrId = ref('');
+                const transferOrderId = ref('');
+                const transferEmail = ref('');
+                const transferResult = ref('');
                 const loginForm = ref({ email: 'demo@pocketstore.example', password: 'password123', first_name: '', last_name: '' });
-                const profileForm = ref({ first_name: '', last_name: '', phone: '', password: '' });
-                const addrForm = ref({ address_1: '', city: '', postal_code: '', country_code: 'us' });
+                const profileForm = ref({ first_name: '', last_name: '', phone: '', old_password: '', password: '' });
+                const addrForm = ref({
+                    first_name: '',
+                    last_name: '',
+                    company: '',
+                    address_1: '',
+                    address_2: '',
+                    city: '',
+                    province: '',
+                    postal_code: '',
+                    country_code: 'us',
+                    phone: '',
+                    is_default_shipping: false,
+                    is_default_billing: false,
+                });
+
+                function resetAddrForm() {
+                    addrForm.value = {
+                        first_name: '',
+                        last_name: '',
+                        company: '',
+                        address_1: '',
+                        address_2: '',
+                        city: '',
+                        province: '',
+                        postal_code: '',
+                        country_code: 'us',
+                        phone: '',
+                        is_default_shipping: false,
+                        is_default_billing: false,
+                    };
+                }
 
                 function syncProfileForm() {
                     if (!storeState.customer.value) return;
                     profileForm.value.first_name = storeState.customer.value.first_name || '';
                     profileForm.value.last_name = storeState.customer.value.last_name || '';
                     profileForm.value.phone = storeState.customer.value.phone || '';
+                    profileForm.value.old_password = '';
                     profileForm.value.password = '';
                 }
 
@@ -1122,26 +1437,43 @@
                     if (p.includes('/addresses')) tab.value = 'addresses';
                     else if (p.includes('/orders')) tab.value = 'orders';
                     else if (p.includes('/profile')) tab.value = 'profile';
+                    else tab.value = 'overview';
                 });
 
                 async function submitAuth() {
                     error.value = '';
+                    verificationBanner.value = '';
                     try {
                         const res = await storeClient.accountAction(authMode.value, loginForm.value);
+                        if (res.verification_required) {
+                            verificationBanner.value = 'Please verify your email address before signing in.';
+                            return;
+                        }
                         storeState.syncFromPayload(res);
                         orders.value = res.orders || [];
                         syncProfileForm();
                         storeState.showToast(authMode.value === 'login' ? 'Signed in' : 'Account created');
                     } catch (err) {
-                        error.value = err?.message || 'Authentication failed';
+                        if (err?.data?.code === 'verification_required') {
+                            verificationBanner.value = err.message;
+                        } else {
+                            error.value = err?.message || 'Authentication failed';
+                        }
                     }
                 }
 
                 async function saveProfile() {
-                    const res = await storeClient.accountAction('update_profile', profileForm.value);
-                    storeState.syncFromPayload(res);
-                    syncProfileForm();
-                    storeState.showToast('Profile updated');
+                    error.value = '';
+                    try {
+                        const payload = { ...profileForm.value };
+                        if (!payload.password) delete payload.old_password;
+                        const res = await storeClient.accountAction('update_profile', payload);
+                        storeState.syncFromPayload(res);
+                        syncProfileForm();
+                        storeState.showToast('Profile updated');
+                    } catch (err) {
+                        error.value = err?.message || 'Failed to update profile';
+                    }
                 }
 
                 async function logout() {
@@ -1153,33 +1485,65 @@
                 function startEditAddress(addr) {
                     editingAddrId.value = addr.id;
                     addrForm.value = {
+                        first_name: addr.first_name || '',
+                        last_name: addr.last_name || '',
+                        company: addr.company || '',
                         address_1: addr.address_1 || '',
+                        address_2: addr.address_2 || '',
                         city: addr.city || '',
+                        province: addr.province || '',
                         postal_code: addr.postal_code || '',
                         country_code: addr.country_code || 'us',
+                        phone: addr.phone || '',
+                        is_default_shipping: Boolean(addr.is_default_shipping),
+                        is_default_billing: Boolean(addr.is_default_billing),
                     };
                 }
 
                 async function saveAddress() {
-                    if (editingAddrId.value) {
-                        const res = await storeClient.accountAction('update_address', {
-                            address_id: editingAddrId.value,
-                            ...addrForm.value,
-                        });
-                        storeState.syncFromPayload(res);
-                        editingAddrId.value = '';
-                        storeState.showToast('Address updated');
-                    } else {
-                        const res = await storeClient.accountAction('add_address', addrForm.value);
-                        storeState.syncFromPayload(res);
-                        storeState.showToast('Address added');
+                    error.value = '';
+                    try {
+                        if (editingAddrId.value) {
+                            const res = await storeClient.accountAction('update_address', {
+                                address_id: editingAddrId.value,
+                                ...addrForm.value,
+                            });
+                            storeState.syncFromPayload(res);
+                            editingAddrId.value = '';
+                            storeState.showToast('Address updated');
+                        } else {
+                            const res = await storeClient.accountAction('add_address', addrForm.value);
+                            storeState.syncFromPayload(res);
+                            storeState.showToast('Address added');
+                        }
+                        resetAddrForm();
+                    } catch (err) {
+                        error.value = err?.message || 'Failed to save address';
                     }
-                    addrForm.value = { address_1: '', city: '', postal_code: '', country_code: 'us' };
                 }
 
                 async function deleteAddress(id) {
-                    const res = await storeClient.accountAction('delete_address', { address_id: id });
-                    storeState.syncFromPayload(res);
+                    error.value = '';
+                    try {
+                        const res = await storeClient.accountAction('delete_address', { address_id: id });
+                        storeState.syncFromPayload(res);
+                    } catch (err) {
+                        error.value = err?.message || 'Failed to delete address';
+                    }
+                }
+
+                async function submitTransferRequest() {
+                    error.value = '';
+                    transferResult.value = '';
+                    try {
+                        const res = await storeClient.orderAction(transferOrderId.value.trim(), 'request_transfer', {
+                            email: transferEmail.value.trim(),
+                        });
+                        transferResult.value = res.transfer_url || 'Transfer requested';
+                        storeState.showToast('Order transfer requested');
+                    } catch (err) {
+                        error.value = err?.message || 'Failed to request order transfer';
+                    }
                 }
 
                 return {
@@ -1188,16 +1552,22 @@
                     tab,
                     orders,
                     error,
+                    verificationBanner,
                     editingAddrId,
+                    transferOrderId,
+                    transferEmail,
+                    transferResult,
                     loginForm,
                     profileForm,
                     addrForm,
+                    resetAddrForm,
                     submitAuth,
                     saveProfile,
                     logout,
                     startEditAddress,
                     saveAddress,
                     deleteAddress,
+                    submitTransferRequest,
                 };
             },
             template: `
@@ -1207,6 +1577,7 @@
                             <a class="tab" :class="{ 'tab-active': authMode === 'login' }" @click="authMode = 'login'">Sign In</a>
                             <a class="tab" :class="{ 'tab-active': authMode === 'register' }" @click="authMode = 'register'">Register</a>
                         </div>
+                        <div v-if="verificationBanner" class="alert alert-info text-xs">{{ verificationBanner }}</div>
                         <div v-if="error" class="alert alert-error text-xs">{{ error }}</div>
                         <form @submit.prevent="submitAuth" class="space-y-3">
                             <div v-if="authMode === 'register'" class="grid grid-cols-2 gap-2">
@@ -1232,10 +1603,28 @@
                             </button>
                         </div>
 
+                        <div v-if="error" class="alert alert-error text-xs">{{ error }}</div>
+
                         <div class="tabs tabs-boxed w-fit">
+                            <a class="tab" :class="{ 'tab-active': tab === 'overview' }" @click="tab = 'overview'">Overview</a>
                             <a class="tab" :class="{ 'tab-active': tab === 'profile' }" @click="tab = 'profile'">Profile</a>
                             <a class="tab" :class="{ 'tab-active': tab === 'addresses' }" @click="tab = 'addresses'">Addresses</a>
                             <a class="tab" :class="{ 'tab-active': tab === 'orders' }" @click="tab = 'orders'">Orders ({{ orders.length }})</a>
+                        </div>
+
+                        <div v-if="tab === 'overview'" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div class="glass-card p-6 rounded-2xl border border-base-content/10 space-y-2">
+                                <h2 class="font-bold text-base">Account Overview</h2>
+                                <p class="text-sm opacity-80">{{ store.customer.value.first_name }} {{ store.customer.value.last_name }}</p>
+                                <p class="text-xs opacity-65">{{ store.customer.value.email }} &middot; {{ (store.customer.value.addresses || []).length }} saved addresses</p>
+                            </div>
+                            <form @submit.prevent="submitTransferRequest" class="glass-card p-6 rounded-2xl border border-base-content/10 space-y-3">
+                                <h2 class="font-bold text-base">Request Order Transfer</h2>
+                                <input v-model="transferOrderId" type="text" required placeholder="Order ID (e.g. order_1001)" class="input input-bordered input-sm w-full" />
+                                <input v-model="transferEmail" type="email" required placeholder="Recipient email" class="input input-bordered input-sm w-full" />
+                                <button type="submit" class="btn btn-outline btn-sm">Request Transfer</button>
+                                <p v-if="transferResult" class="text-xs text-success break-all">Transfer URL: {{ transferResult }}</p>
+                            </form>
                         </div>
 
                         <div v-if="tab === 'profile'" class="glass-card p-6 rounded-2xl border border-base-content/10 max-w-lg space-y-4">
@@ -1246,6 +1635,7 @@
                                     <input v-model="profileForm.last_name" type="text" placeholder="Last name" class="input input-bordered input-sm" />
                                 </div>
                                 <input v-model="profileForm.phone" type="text" placeholder="Phone" class="input input-bordered input-sm w-full" />
+                                <input v-model="profileForm.old_password" type="password" placeholder="Current password (if changing)" class="input input-bordered input-sm w-full" />
                                 <input v-model="profileForm.password" type="password" placeholder="New password (optional)" class="input input-bordered input-sm w-full" />
                                 <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
                             </form>
@@ -1255,8 +1645,13 @@
                             <div class="space-y-3">
                                 <div v-for="addr in (store.customer.value.addresses || [])" :key="addr.id" class="glass-card p-4 rounded-xl border border-base-content/10 flex justify-between items-start text-sm">
                                     <div>
-                                        <div class="font-semibold">{{ addr.address_1 }}</div>
-                                        <div class="opacity-70">{{ addr.city }}, {{ addr.postal_code }} ({{ addr.country_code.toUpperCase() }})</div>
+                                        <div class="font-semibold">{{ addr.first_name }} {{ addr.last_name }} <span v-if="addr.company" class="opacity-65">({{ addr.company }})</span></div>
+                                        <div>{{ addr.address_1 }} <span v-if="addr.address_2">{{ addr.address_2 }}</span></div>
+                                        <div class="opacity-70">{{ addr.city }}, {{ addr.province }} {{ addr.postal_code }} ({{ addr.country_code.toUpperCase() }})</div>
+                                        <div class="flex gap-1 mt-1">
+                                            <span v-if="addr.is_default_shipping" class="badge badge-xs badge-primary">Default Shipping</span>
+                                            <span v-if="addr.is_default_billing" class="badge badge-xs badge-secondary">Default Billing</span>
+                                        </div>
                                     </div>
                                     <div class="flex gap-1">
                                         <button type="button" class="btn btn-ghost btn-xs" @click="startEditAddress(addr)">Edit</button>
@@ -1267,14 +1662,33 @@
                             <form @submit.prevent="saveAddress" class="glass-card p-5 rounded-xl border border-base-content/10 space-y-3 h-fit">
                                 <div class="flex items-center justify-between">
                                     <h3 class="font-bold text-sm">{{ editingAddrId ? 'Edit Address' : 'Add New Address' }}</h3>
-                                    <button v-if="editingAddrId" type="button" class="btn btn-ghost btn-xs" @click="editingAddrId = ''; addrForm = { address_1: '', city: '', postal_code: '', country_code: 'us' }">Cancel</button>
+                                    <button v-if="editingAddrId" type="button" class="btn btn-ghost btn-xs" @click="editingAddrId = ''; resetAddrForm()">Cancel</button>
                                 </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <input v-model="addrForm.first_name" type="text" placeholder="First name" class="input input-bordered input-sm" />
+                                    <input v-model="addrForm.last_name" type="text" placeholder="Last name" class="input input-bordered input-sm" />
+                                </div>
+                                <input v-model="addrForm.company" type="text" placeholder="Company (optional)" class="input input-bordered input-sm w-full" />
                                 <input v-model="addrForm.address_1" type="text" required placeholder="Street address" class="input input-bordered input-sm w-full" />
+                                <input v-model="addrForm.address_2" type="text" placeholder="Apt / Suite (optional)" class="input input-bordered input-sm w-full" />
                                 <div class="grid grid-cols-2 gap-2">
                                     <input v-model="addrForm.city" type="text" required placeholder="City" class="input input-bordered input-sm" />
-                                    <input v-model="addrForm.postal_code" type="text" required placeholder="Postal code" class="input input-bordered input-sm" />
+                                    <input v-model="addrForm.province" type="text" placeholder="State / Province" class="input input-bordered input-sm" />
                                 </div>
-                                <input v-model="addrForm.country_code" type="text" required placeholder="Country (us, ca, dk)" class="input input-bordered input-sm w-full" />
+                                <div class="grid grid-cols-2 gap-2">
+                                    <input v-model="addrForm.postal_code" type="text" required placeholder="Postal code" class="input input-bordered input-sm" />
+                                    <input v-model="addrForm.country_code" type="text" required placeholder="Country (us, ca, dk)" class="input input-bordered input-sm" />
+                                </div>
+                                <div class="flex gap-4 text-xs">
+                                    <label class="label cursor-pointer gap-1.5 p-0">
+                                        <input type="checkbox" v-model="addrForm.is_default_shipping" class="checkbox checkbox-xs" />
+                                        <span>Default shipping</span>
+                                    </label>
+                                    <label class="label cursor-pointer gap-1.5 p-0">
+                                        <input type="checkbox" v-model="addrForm.is_default_billing" class="checkbox checkbox-xs" />
+                                        <span>Default billing</span>
+                                    </label>
+                                </div>
                                 <button type="submit" class="btn btn-primary btn-sm w-full">{{ editingAddrId ? 'Update Address' : 'Save Address' }}</button>
                             </form>
                         </div>
@@ -1383,13 +1797,50 @@
         const VerifyAccountView = {
             name: 'VerifyAccountView',
             components: { AppIcon },
+            setup() {
+                const route = useRoute();
+                const status = ref('verifying');
+                const errorMsg = ref('');
+
+                onMounted(async () => {
+                    const init = storeClient.consumeInitial('verify-account');
+                    const token = String(route.query.token || init?.token || '').trim();
+                    if (!token) {
+                        status.value = 'error';
+                        errorMsg.value = 'Missing verification token.';
+                        return;
+                    }
+                    try {
+                        const res = await storeClient.accountAction('confirm_verification', { token });
+                        storeState.syncFromPayload(res);
+                        status.value = 'success';
+                    } catch (err) {
+                        status.value = 'error';
+                        errorMsg.value = err?.message || 'Verification failed or link has expired.';
+                    }
+                });
+
+                return { status, errorMsg };
+            },
             template: `
                 <section class="max-w-xl mx-auto px-4 py-12 not-prose">
                     <div class="glass-card p-8 rounded-2xl border border-base-content/10 text-center space-y-4">
-                        <AppIcon name="check" icon-class="w-10 h-10 text-success mx-auto" />
-                        <h1 class="text-2xl font-bold">Account Verified</h1>
-                        <p class="text-sm opacity-75">Your email address has been verified. You can now sign in and manage your orders.</p>
-                        <router-link to="/account" class="btn btn-primary btn-sm no-underline">Go to Account</router-link>
+                        <template v-if="status === 'verifying'">
+                            <span class="loading loading-spinner loading-lg text-accent mx-auto"></span>
+                            <h1 class="text-2xl font-bold">Verifying Account...</h1>
+                            <p class="text-sm opacity-75">Please wait while we confirm your email address.</p>
+                        </template>
+                        <template v-else-if="status === 'error'">
+                            <h1 class="text-2xl font-bold text-error">Verification Failed</h1>
+                            <p class="text-sm opacity-75">{{ errorMsg }}</p>
+                            <router-link to="/account" class="btn btn-outline btn-sm no-underline">Back to Account</router-link>
+                        </template>
+                        <template v-else>
+                            <AppIcon name="check" icon-class="w-10 h-10 text-success mx-auto" />
+                            <h1 class="text-2xl font-bold">Account Verified</h1>
+                            <p class="text-sm opacity-75">Your email address has been verified. You can now manage your orders.</p>
+                            <router-link to="/account" class="btn btn-primary btn-sm no-underline">Go to Account</router-link>
+                        </template>
                     </div>
                 </section>
             `,
@@ -1406,7 +1857,9 @@
             { path: '/checkout', name: 'checkout', component: CheckoutView },
             { path: '/order/:id/confirmed', name: 'order-confirmed', component: OrderConfirmedView },
             { path: '/order/:id/transfer/:token', name: 'order-transfer', component: OrderTransferView },
-            { path: '/account', name: 'account', component: AccountView, props: { initialTab: 'profile' } },
+            { path: '/order/:id/transfer/:token/accept', name: 'order-transfer-accept', component: OrderTransferView },
+            { path: '/order/:id/transfer/:token/decline', name: 'order-transfer-decline', component: OrderTransferView },
+            { path: '/account', name: 'account', component: AccountView, props: { initialTab: 'overview' } },
             { path: '/account/profile', name: 'account-profile', component: AccountView, props: { initialTab: 'profile' } },
             { path: '/account/addresses', name: 'account-addresses', component: AccountView, props: { initialTab: 'addresses' } },
             { path: '/account/orders', name: 'account-orders', component: AccountView, props: { initialTab: 'orders' } },
@@ -1431,7 +1884,7 @@
 
         const RootApp = {
             name: 'RootApp',
-            components: { SiteNavbar, SiteSidebar, SiteFooter, CartDrawer, ToastBanner },
+            components: { SiteNavbar, SiteSidebar, SiteFooter, CartDrawer, ToastBanner, CartMismatchBanner, FreeShippingPopup },
             template: `
                 <div class="flex min-h-screen flex-col">
                     <div class="drawer flex-1">
@@ -1439,6 +1892,7 @@
                         <div class="drawer-content flex min-h-full flex-col">
                             <SiteNavbar />
                             <main id="main-content" tabindex="-1" class="prose max-w-none flex-1 pt-16">
+                                <CartMismatchBanner />
                                 <router-view />
                             </main>
                         </div>
@@ -1446,6 +1900,7 @@
                     </div>
                     <SiteFooter />
                     <CartDrawer />
+                    <FreeShippingPopup />
                     <ToastBanner />
                 </div>
             `,
@@ -1454,6 +1909,7 @@
         const app = createApp(RootApp);
         app.provide('appConfig', appConfig);
         app.provide('storeState', storeState);
+        app.provide('storeClient', storeClient);
         app.use(router);
         app.mount(mountEl);
     }

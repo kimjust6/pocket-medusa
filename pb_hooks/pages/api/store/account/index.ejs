@@ -2,6 +2,10 @@
     const {
         registerCustomer,
         loginCustomer,
+        logoutCustomer,
+        requestVerificationEmail,
+        confirmEmailVerification,
+        transferCart,
         getCustomer,
         updateCustomer,
         addCustomerAddress,
@@ -24,15 +28,37 @@
         try {
             if (action === 'login') {
                 const { token, customer } = loginCustomer(body)
-                setCookieHeader(api, 'customer_token', token)
+                setCookieHeader(api, 'customer_token', token, 60 * 60 * 24 * 30, { httpOnly: true })
+                if (session.cartId) transferCart(session.cartId, token)
                 response.json(200, { customer, orders: listCustomerOrders(token) })
             } else if (action === 'register') {
-                const { token, customer } = registerCustomer(body)
-                setCookieHeader(api, 'customer_token', token)
-                response.json(200, { customer, orders: listCustomerOrders(token) })
+                const result = registerCustomer(body)
+                if (result.verification_required) {
+                    setCookieHeader(api, 'pending_customer', JSON.stringify({ email: result.customer.email }), 60 * 60, { httpOnly: true })
+                    response.json(200, {
+                        verification_required: true,
+                        verification_token: result.verification_token,
+                        customer: result.customer,
+                    })
+                } else {
+                    setCookieHeader(api, 'customer_token', result.token, 60 * 60 * 24 * 30, { httpOnly: true })
+                    if (session.cartId) transferCart(session.cartId, result.token)
+                    response.json(200, { customer: result.customer, orders: listCustomerOrders(result.token) })
+                }
             } else if (action === 'logout') {
-                setCookieHeader(api, 'customer_token', '', 0)
+                logoutCustomer(session.customerToken)
+                setCookieHeader(api, 'customer_token', '', 0, { httpOnly: true })
+                setCookieHeader(api, 'cart_id', '', 0)
                 response.json(200, { customer: null, orders: [] })
+            } else if (action === 'request_verification') {
+                const result = requestVerificationEmail(body.email)
+                response.json(200, result)
+            } else if (action === 'confirm_verification') {
+                const { token, customer } = confirmEmailVerification(body.token)
+                setCookieHeader(api, 'customer_token', token, 60 * 60 * 24 * 30, { httpOnly: true })
+                setCookieHeader(api, 'pending_customer', '', 0, { httpOnly: true })
+                if (session.cartId) transferCart(session.cartId, token)
+                response.json(200, { customer, orders: listCustomerOrders(token) })
             } else if (action === 'update_profile') {
                 const customer = updateCustomer(session.customerToken, body)
                 response.json(200, { customer, orders: listCustomerOrders(session.customerToken) })
@@ -49,7 +75,10 @@
                 response.json(400, { error: 'Unknown account action' })
             }
         } catch (err) {
-            response.json(400, { error: err?.message || 'Account action failed' })
+            response.json(400, {
+                error: err?.message || 'Account action failed',
+                code: err?.code || undefined,
+            })
         }
     } else {
         const customer = session.customerToken ? getCustomer(session.customerToken) : null

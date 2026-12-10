@@ -4,9 +4,32 @@
     const catalog = prepareCatalogViewData(api, data, {
         type: 'category',
         category: handle,
-        heading: handle.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
         path: `/categories/${handle}`,
     })
 </script>
+
+<% if (catalog.categoryBreadcrumbs?.length || catalog.currentCategory?.description || catalog.childCategories?.length) { %>
+<section class="max-w-6xl mx-auto px-4 md:px-8 pt-8 not-prose">
+    <% if (catalog.categoryBreadcrumbs?.length > 1) { %>
+        <div class="text-sm breadcrumbs mb-2 opacity-75">
+            <ul>
+                <% catalog.categoryBreadcrumbs.forEach(function(bc) { %>
+                    <li><a href="/categories/<%= bc.handle %>"><%= bc.name %></a></li>
+                <% }); %>
+            </ul>
+        </div>
+    <% } %>
+    <% if (catalog.currentCategory?.description) { %>
+        <p class="text-sm opacity-75 max-w-2xl"><%= catalog.currentCategory.description %></p>
+    <% } %>
+    <% if (catalog.childCategories?.length) { %>
+        <div class="flex flex-wrap gap-2 mt-3">
+            <% catalog.childCategories.forEach(function(child) { %>
+                <a href="/categories/<%= child.handle %>" class="badge badge-outline hover:badge-primary"><%= child.name %></a>
+            <% }); %>
+        </div>
+    <% } %>
+</section>
+<% } %>
 
 <%- include("store-ssr.ejs", { heading: catalog.heading, products: catalog.products }) %>

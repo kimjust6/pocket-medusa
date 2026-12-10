@@ -1,25 +1,38 @@
 <script server>
-    const { completeCart, getOrder, getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { completeCart, getOrder, getOrCreateCart, updatePaymentSession } = require(`${__hooks}/pages/utils/medusa.js`)
     const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
 
+    response.header('Cache-Control', 'no-store')
     const session = getStoreSession(api)
     const cartId = String(params?.cart_id || session.cartId || '').trim()
+    const redirectResult = String(params?.redirectResult || '').trim()
+    const paymentIntent = String(params?.payment_intent || '').trim()
     const status = String(params?.redirect_status || params?.resultCode || 'succeeded').toLowerCase()
 
     if (status === 'failed' || status === 'cancelled' || status === 'refused') {
-        response.redirect('/checkout?error=payment_failed', 302)
+        const qs = paymentIntent
+            ? `?step=payment&error=payment_failed&payment_intent=${encodeURIComponent(paymentIntent)}`
+            : '?step=payment&error=payment_failed'
+        response.redirect(`/checkout${qs}`, 303)
     } else {
         try {
+            if (redirectResult) {
+                const cart = getOrCreateCart(cartId, session.region.id)
+                const paySession = cart.payment_collection?.payment_sessions?.[0]
+                if (paySession) {
+                    updatePaymentSession(cart.id, paySession.id, { redirectResult, status: 'authorized' })
+                }
+            }
             const order = completeCart(cartId, session.customer?.email || null)
             const freshCart = getOrCreateCart(null, session.region.id)
             setCookieHeader(api, 'cart_id', freshCart.id)
-            response.redirect(`/order/${order.id}/confirmed`, 302)
+            response.redirect(`/order/${order.id}/confirmed`, 303)
         } catch (err) {
             const existingOrder = params?.order_id ? getOrder(String(params.order_id)) : null
             if (existingOrder) {
-                response.redirect(`/order/${existingOrder.id}/confirmed`, 302)
+                response.redirect(`/order/${existingOrder.id}/confirmed`, 303)
             } else {
-                response.redirect('/checkout?error=payment_incomplete', 302)
+                response.redirect('/checkout?step=payment&error=payment_incomplete', 303)
             }
         }
     }

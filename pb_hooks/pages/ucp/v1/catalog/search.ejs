@@ -1,18 +1,24 @@
 <script server>
-    const { listProducts } = require(`${__hooks}/pages/utils/medusa.js`)
-    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { ucpCatalogSearch, ucpError } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
-    const session = getStoreSession(api)
-    const res = listProducts({
-        q: params?.q || '',
-        limit: params?.limit || 12,
-        page: params?.page || 1,
-        region_id: params?.region_id || session.region.id,
-    })
-    response.json(200, {
-        items: res.products,
-        count: res.count,
-        page: res.page,
-        total_pages: res.totalPages,
-    })
+    const origin = getRequestOrigin(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    try {
+        let input = {}
+        if (method === 'POST') {
+            input = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } else {
+            input = {
+                query: params?.q || params?.query || '',
+                pagination: { cursor: params?.page || '1', limit: params?.limit || 12 },
+                context: { address_country: params?.country_code || 'us' },
+            }
+        }
+        response.json(200, ucpCatalogSearch(input, origin))
+    } catch (err) {
+        response.json(400, ucpError('invalid_request', err?.message || 'Search failed'))
+    }
 </script>

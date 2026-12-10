@@ -1,7 +1,8 @@
 <script server>
     const { buildLlmsTxt } = require(`${__hooks}/pages/utils/medusa.js`)
-    const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
 
-    response.header('Content-Type', 'text/plain; charset=utf-8')
-    response.html(200, buildLlmsTxt(getBaseUrl()))
+    response.header('Content-Type', 'text/markdown; charset=utf-8')
+    response.header('Cache-Control', 'public, max-age=3600')
+    response.html(200, buildLlmsTxt(getRequestOrigin(api)))
 </script>

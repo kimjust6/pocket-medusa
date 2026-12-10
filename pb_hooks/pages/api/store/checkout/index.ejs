@@ -2,8 +2,11 @@
     const {
         updateCartAddresses,
         listShippingOptions,
+        calculatePriceForShippingOption,
         addShippingMethod,
+        listPaymentProviders,
         createPaymentSession,
+        updatePaymentSession,
         completeCart,
         getOrCreateCart,
     } = require(`${__hooks}/pages/utils/medusa.js`)
@@ -26,8 +29,14 @@
             } else if (action === 'shipping_method') {
                 const cart = addShippingMethod(session.cartId, body.option_id)
                 response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
+            } else if (action === 'calculate_shipping') {
+                const shippingOption = calculatePriceForShippingOption(body.option_id, session.cartId, body.data || {})
+                response.json(200, { shipping_option: shippingOption })
             } else if (action === 'payment_session') {
-                const cart = createPaymentSession(session.cartId, body.provider_id || 'pp_system_default')
+                const cart = createPaymentSession(session.cartId, body.provider_id || 'pp_system_default', body.data || {})
+                response.json(200, { cart, shippingOptions: listShippingOptions(cart.id), paymentProviders: listPaymentProviders(session.region.id) })
+            } else if (action === 'update_payment_session') {
+                const cart = updatePaymentSession(session.cartId, body.session_id, body.data || {})
                 response.json(200, { cart, shippingOptions: listShippingOptions(cart.id) })
             } else if (action === 'complete') {
                 const order = completeCart(session.cartId, session.customer?.email || null)
@@ -44,6 +53,7 @@
         response.json(200, {
             cart: session.cart,
             shippingOptions: listShippingOptions(session.cart.id),
+            paymentProviders: listPaymentProviders(session.region.id),
             customer: session.customer,
         })
     }

@@ -1,0 +1,37 @@
+<script server>
+    const { UCP_VERSION, handleMcpRequest } = require(`${__hooks}/pages/utils/ucp.js`)
+    const { getRequestOrigin } = require(`${__hooks}/pages/utils/format.js`)
+
+    const origin = getRequestOrigin(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        response.json(200, handleMcpRequest(body, origin))
+    } else {
+        response.json(200, {
+            ucp: {
+                version: UCP_VERSION,
+                profile: `${origin}/.well-known/ucp`,
+                mcp: `${origin}/ucp/mcp`,
+                operations: [
+                    'POST /ucp/v1/catalog/search',
+                    'POST /ucp/v1/catalog/lookup',
+                    'POST /ucp/v1/cart',
+                    'GET /ucp/v1/cart/{cartId}',
+                    'PUT /ucp/v1/cart/{cartId}',
+                    'DELETE /ucp/v1/cart/{cartId}',
+                    'POST /ucp/v1/checkout-sessions',
+                    'GET /ucp/v1/checkout-sessions/{id}',
+                    'PUT /ucp/v1/checkout-sessions/{id}',
+                    'POST /ucp/v1/checkout-sessions/{id}/complete',
+                    'POST /ucp/v1/checkout-sessions/{id}/cancel',
+                ],
+            },
+        })
+    }
+</script>

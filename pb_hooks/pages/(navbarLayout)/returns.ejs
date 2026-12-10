@@ -1,8 +1,9 @@
 <script server>
     const { applyStaticPageMetadata } = require(`${__hooks}/pages/utils/seo.js`)
-    const { STATIC_PAGES } = require(`${__hooks}/pages/utils/constants.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+    const { getRegionPolicies } = require(`${__hooks}/pages/utils/store-policies.js`)
+    const session = getStoreSession(api)
     applyStaticPageMetadata(data?.metadata, 'returns')
-    data.initialRouteData = { type: 'static', pageKey: 'returns' }
-    const pageData = STATIC_PAGES.returns
+    data.initialRouteData = { type: 'static', pageKey: 'returns', policies: getRegionPolicies(session.region), region: session.region }
 </script>
-<%- include("staticpage.ejs", { pageData }) %>
+<%- include("staticpage.ejs", { pageKey: 'returns' }) %>

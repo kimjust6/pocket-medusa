@@ -1,0 +1,26 @@
+<script server>
+    const { listLocales, updateCartLocale } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    if (method === 'POST') {
+        let body = {}
+        try {
+            body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+        } catch (_) {}
+        const locale = String(body?.locale || '').trim()
+        if (!locale) {
+            response.json(400, { error: 'locale is required' })
+        } else {
+            setCookieHeader(api, 'locale', locale)
+            setCookieHeader(api, '_medusa_locale', locale)
+            const cart = session.cartId ? updateCartLocale(session.cartId, locale) : session.cart
+            response.json(200, { locale, locales: listLocales(), cart })
+        }
+    } else {
+        response.json(200, { locales: listLocales(), current_locale: session.locale })
+    }
+</script>

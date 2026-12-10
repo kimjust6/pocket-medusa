@@ -40,6 +40,9 @@
         <% if (canonicalUrl) { %>
         <link rel="canonical" href="<%= canonicalUrl %>" />
         <% } %>
+        <% if (typeof data !== 'undefined' && data.initialRouteData?.markdownUrl) { %>
+        <link rel="alternate" type="text/markdown" href="<%= data.initialRouteData.markdownUrl %>" />
+        <% } %>
 
         <!-- Feeds & Sitemaps -->
         <link rel="alternate" type="application/rss+xml" title="<%= data.siteName %> RSS Feed" href="/rss.xml" />

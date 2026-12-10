@@ -1,17 +1,43 @@
 <script server>
-    const { parseBuyItemsParam, addLineItem, getOrCreateCart } = require(`${__hooks}/pages/utils/medusa.js`)
+    const {
+        parseBuyItemsParam,
+        findMissingVariantIds,
+        addLineItem,
+        getOrCreateCart,
+        resolveRegionSync,
+    } = require(`${__hooks}/pages/utils/medusa.js`)
     const { getStoreSession, setCookieHeader } = require(`${__hooks}/pages/utils/store.js`)
+    const { MAX_LINE_ITEM_QUANTITY } = require(`${__hooks}/pages/utils/constants.js`)
+
+    response.header('Cache-Control', 'no-store')
+    response.header('Referrer-Policy', 'no-referrer')
 
     const session = getStoreSession(api)
+    const countryParam = String(
+        request?.url?.query?.['context/address_country'] ||
+        request?.url?.query?.country_code ||
+        ''
+    ).trim()
+    const region = countryParam ? resolveRegionSync(countryParam) : session.region
     const items = parseBuyItemsParam(params?.items)
-    let cart = getOrCreateCart(null, session.region.id)
 
-    items.forEach((item) => {
-        try {
-            cart = addLineItem(cart.id, item.variant_id, item.quantity, session.region.id)
-        } catch (_) {}
-    })
-
-    setCookieHeader(api, 'cart_id', cart.id)
-    response.redirect('/checkout', 302)
+    if (!items.length || items.length > 50 || items.some((i) => i.quantity < 1 || i.quantity > MAX_LINE_ITEM_QUANTITY)) {
+        response.json(400, { error: 'Invalid buy items format or quantity' })
+    } else {
+        const missing = findMissingVariantIds(items)
+        if (missing.length > 0) {
+            response.json(404, { error: `Variants not found: ${missing.join(', ')}` })
+        } else {
+            try {
+                let cart = getOrCreateCart(null, region.id)
+                items.forEach((item) => {
+                    cart = addLineItem(cart.id, item.variant_id, item.quantity, region.id)
+                })
+                setCookieHeader(api, 'cart_id', cart.id)
+                response.redirect('/checkout', 303)
+            } catch (err) {
+                response.json(400, { error: err?.message || 'Unable to create checkout cart' })
+            }
+        }
+    }
 </script>

@@ -116,6 +116,8 @@ function mapProductRecord(r) {
         material: readStr(r, "material"),
         origin_country: readStr(r, "origin_country"),
         weight: readNum(r, "weight", 0),
+        type: readJson(r, "type", null),
+        dimensions: readJson(r, "dimensions", null),
         created_at: readStr(r, "created") || new Date().toISOString(),
     };
 }
@@ -139,12 +141,16 @@ function pbGetCart(app, cartId) {
         region_id: readStr(r, "region_id", "reg_us"),
         currency_code: readStr(r, "currency_code", "usd"),
         email: readStr(r, "email"),
+        customer_id: readStr(r, "customer_id") || null,
+        locale: readStr(r, "locale") || null,
         items: readJson(r, "items", []),
         promotions: readJson(r, "promotions", []),
         shipping_address: readJson(r, "shipping_address", null),
         billing_address: readJson(r, "billing_address", null),
         shipping_methods: readJson(r, "shipping_methods", []),
         payment_collection: readJson(r, "payment_collection", null),
+        metadata: readJson(r, "metadata", {}),
+        completed_at: readStr(r, "completed_at") || null,
         created_at: readStr(r, "created") || new Date().toISOString(),
     };
 }
@@ -162,12 +168,16 @@ function pbSaveCart(app, cart) {
         rec.set("region_id", cart.region_id);
         rec.set("currency_code", cart.currency_code);
         rec.set("email", cart.email || "");
+        rec.set("customer_id", cart.customer_id || "");
+        rec.set("locale", cart.locale || "");
         rec.set("items", JSON.stringify(cart.items || []));
         rec.set("promotions", JSON.stringify(cart.promotions || []));
         rec.set("shipping_address", JSON.stringify(cart.shipping_address || null));
         rec.set("billing_address", JSON.stringify(cart.billing_address || null));
         rec.set("shipping_methods", JSON.stringify(cart.shipping_methods || []));
         rec.set("payment_collection", JSON.stringify(cart.payment_collection || null));
+        rec.set("metadata", JSON.stringify(cart.metadata || {}));
+        rec.set("completed_at", cart.completed_at || "");
         app.save(rec);
         return true;
     } catch (_) {
@@ -224,9 +234,33 @@ function pbListOrdersByEmail(app, email) {
     }
 }
 
+function pbSaveProductVariants(app, productId, variants) {
+    try {
+        const rec = findOneByField(app, "store_products", "product_id", productId);
+        if (!rec) return false;
+        rec.set("variants", JSON.stringify(variants || []));
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbGetNextOrderDisplayId(app, fallbackStart = 1000) {
+    try {
+        const rows = app.findRecordsByFilter("store_orders", "id != ''", "-display_id", 1, 0);
+        if (rows && rows.length > 0) {
+            const maxId = readNum(rows[0], "display_id", fallbackStart);
+            return Math.max(fallbackStart, maxId) + 1;
+        }
+    } catch (_) {}
+    return fallbackStart + 1;
+}
+
 function pbGetCustomerByEmail(app, email) {
     const rec = findOneByField(app, "store_customers", "email", String(email || "").trim().toLowerCase());
     if (!rec) return null;
+    const rawVerified = typeof rec.get === "function" ? rec.get("verified") : rec.verified;
     return {
         id: readStr(rec, "customer_id"),
         email: readStr(rec, "email"),
@@ -235,7 +269,17 @@ function pbGetCustomerByEmail(app, email) {
         last_name: readStr(rec, "last_name"),
         phone: readStr(rec, "phone"),
         addresses: readJson(rec, "addresses", []),
+        verified: rawVerified === undefined ? true : Boolean(rawVerified),
+        verification_token: readStr(rec, "verification_token") || "",
+        verification_expires_at: readStr(rec, "verification_expires_at") || "",
     };
+}
+
+function pbGetCustomerByVerificationToken(app, token) {
+    if (!token) return null;
+    const rec = findOneByField(app, "store_customers", "verification_token", token);
+    if (!rec) return null;
+    return pbGetCustomerByEmail(app, readStr(rec, "email"));
 }
 
 function pbSaveCustomer(app, customer) {
@@ -253,7 +297,9 @@ function pbSaveCustomer(app, customer) {
         rec.set("last_name", customer.last_name || "");
         rec.set("phone", customer.phone || "");
         rec.set("addresses", JSON.stringify(customer.addresses || []));
-        rec.set("verified", true);
+        rec.set("verified", customer.verified !== undefined ? Boolean(customer.verified) : true);
+        rec.set("verification_token", customer.verification_token || "");
+        rec.set("verification_expires_at", customer.verification_expires_at || "");
         app.save(rec);
         return true;
     } catch (_) {
@@ -280,7 +326,28 @@ function pbSaveToken(app, token, customerId, email) {
 function pbGetEmailByToken(app, token) {
     const rec = findOneByField(app, "store_customer_tokens", "token", token);
     if (!rec) return null;
+    const expiresAt = readStr(rec, "expires_at");
+    if (expiresAt) {
+        const expMs = Date.parse(expiresAt);
+        if (!Number.isNaN(expMs) && expMs < Date.now()) {
+            try {
+                if (typeof app.delete === "function") app.delete(rec);
+            } catch (_) {}
+            return null;
+        }
+    }
     return readStr(rec, "email") || null;
+}
+
+function pbDeleteToken(app, token) {
+    try {
+        const rec = findOneByField(app, "store_customer_tokens", "token", token);
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
 }
 
 module.exports = {
@@ -296,7 +363,11 @@ module.exports = {
     pbGetOrder,
     pbListOrdersByEmail,
     pbGetCustomerByEmail,
+    pbGetCustomerByVerificationToken,
     pbSaveCustomer,
     pbSaveToken,
     pbGetEmailByToken,
+    pbDeleteToken,
+    pbSaveProductVariants,
+    pbGetNextOrderDisplayId,
 };

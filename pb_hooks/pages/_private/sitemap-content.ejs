@@ -1,12 +1,20 @@
 <script server>
     const { listProducts, listCollections, listCategories } = require(`${__hooks}/pages/utils/medusa.js`)
-    const { getBaseUrl, escapeXml } = require(`${__hooks}/pages/utils/format.js`)
+    const { getRequestOrigin, escapeXml } = require(`${__hooks}/pages/utils/format.js`)
 
-    const baseUrl = getBaseUrl()
-    const { products } = listProducts({ limit: 48 })
+    const baseUrl = getRequestOrigin(api)
+    const products = []
+    let page = 1
+    let totalPages = 1
+    do {
+        const res = listProducts({ page, limit: 48 })
+        products.push(...res.products)
+        totalPages = res.totalPages
+        page += 1
+    } while (page <= totalPages && page <= 20)
+
     const collections = listCollections()
     const categories = listCategories()
-
     const staticRoutes = ['/', '/store', '/search', '/shipping', '/returns', '/contact', '/faq', '/privacy', '/terms']
 
     response.header('Content-Type', 'application/xml; charset=utf-8')
@@ -37,6 +45,7 @@
 <% products.forEach(function(prod) { %>
     <url>
         <loc><%= escapeXml(baseUrl + '/products/' + prod.handle) %></loc>
+        <% if (prod.created_at) { %><lastmod><%= escapeXml(String(prod.created_at).slice(0, 10)) %></lastmod><% } %>
         <changefreq>daily</changefreq>
         <priority>0.9</priority>
     </url>

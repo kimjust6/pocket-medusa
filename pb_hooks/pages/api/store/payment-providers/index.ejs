@@ -1,0 +1,9 @@
+<script server>
+    const { listPaymentProviders } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
+
+    const session = getStoreSession(api)
+    const regionId = String(request?.url?.query?.region_id || session.region.id).trim()
+    response.header('Cache-Control', 'no-store')
+    response.json(200, { payment_providers: listPaymentProviders(regionId) })
+</script>
