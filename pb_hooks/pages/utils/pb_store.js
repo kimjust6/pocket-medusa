@@ -367,6 +367,8 @@ function pbSaveOrder(app, order) {
         rec.set("status", order.status);
         rec.set("currency_code", order.currency_code);
         rec.set("total", order.total);
+        if (order.idempotency_key !== undefined) rec.set("idempotency_key", order.idempotency_key || "");
+        if (order.payment_intent_id !== undefined) rec.set("payment_intent_id", order.payment_intent_id || "");
         rec.set("payload", JSON.stringify(order));
         app.save(rec);
         return true;
@@ -379,6 +381,48 @@ function pbGetOrder(app, orderId) {
     const rec = findOneByField(app, "store_orders", "order_id", orderId);
     if (!rec) return null;
     return readJson(rec, "payload", null);
+}
+
+function pbGetOrderByPaymentIntentId(app, paymentIntentId) {
+    const key = String(paymentIntentId || "").trim();
+    if (!key) return null;
+    const rec = findOneByField(app, "store_orders", "payment_intent_id", key);
+    if (!rec) return null;
+    return readJson(rec, "payload", null);
+}
+
+function pbGetOrderByIdempotencyKey(app, idempotencyKey) {
+    const key = String(idempotencyKey || "").trim();
+    if (!key) return null;
+    const rec = findOneByField(app, "store_orders", "idempotency_key", key);
+    if (!rec) return null;
+    return readJson(rec, "payload", null);
+}
+
+function pbHasWebhookEvent(app, eventId) {
+    const id = String(eventId || "").trim();
+    if (!id) return false;
+    return !!findOneByField(app, "store_webhook_events", "event_id", id);
+}
+
+function pbRecordWebhookEvent(app, evt = {}) {
+    try {
+        const eventId = String(evt.event_id || "").trim();
+        if (!eventId) return false;
+        if (pbHasWebhookEvent(app, eventId)) return true;
+        const col = app.findCollectionByNameOrId("store_webhook_events");
+        if (!col) return false;
+        const rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+        rec.set("event_id", eventId);
+        rec.set("provider", String(evt.provider || "unknown"));
+        rec.set("type", String(evt.type || ""));
+        rec.set("payload", JSON.stringify(evt.payload || {}));
+        rec.set("processed_at", evt.processed_at || new Date().toISOString());
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
 }
 
 function pbListOrdersByEmail(app, email) {
@@ -430,6 +474,8 @@ function pbGetCustomerByEmail(app, email) {
         verified: rawVerified === undefined ? true : Boolean(rawVerified),
         verification_token: readStr(rec, "verification_token") || "",
         verification_expires_at: readStr(rec, "verification_expires_at") || "",
+        reset_token: readStr(rec, "reset_token") || "",
+        reset_expires_at: readStr(rec, "reset_expires_at") || "",
     };
 }
 
@@ -443,6 +489,13 @@ function pbGetCustomerById(app, customerId) {
 function pbGetCustomerByVerificationToken(app, token) {
     if (!token) return null;
     const rec = findOneByField(app, "store_customers", "verification_token", token);
+    if (!rec) return null;
+    return pbGetCustomerByEmail(app, readStr(rec, "email"));
+}
+
+function pbGetCustomerByResetToken(app, token) {
+    if (!token) return null;
+    const rec = findOneByField(app, "store_customers", "reset_token", token);
     if (!rec) return null;
     return pbGetCustomerByEmail(app, readStr(rec, "email"));
 }
@@ -467,6 +520,8 @@ function pbSaveCustomer(app, customer) {
         rec.set("verified", customer.verified !== undefined ? Boolean(customer.verified) : true);
         rec.set("verification_token", customer.verification_token || "");
         rec.set("verification_expires_at", customer.verification_expires_at || "");
+        rec.set("reset_token", customer.reset_token || "");
+        rec.set("reset_expires_at", customer.reset_expires_at || "");
         app.save(rec);
         return true;
     } catch (_) {
@@ -1083,6 +1138,91 @@ function pbVerifySuperuser(app, email, password) {
     return null;
 }
 
+function pbListSuperusers(app) {
+    try {
+        const rows = app.findRecordsByFilter("_superusers", "id != ''", "-created", 100, 0);
+        return (rows || []).map((r) => ({
+            id: typeof r.get === "function" ? r.get("id") : r.id,
+            email: typeof r.get === "function" ? r.get("email") : r.email,
+            created: typeof r.get === "function" ? r.get("created") : (r.created || ""),
+        }));
+    } catch (_) {
+        return [];
+    }
+}
+
+function pbCreateSuperuser(app, email, password) {
+    const col = app.findCollectionByNameOrId("_superusers");
+    if (!col) throw new Error("_superusers collection not found");
+    const rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+    rec.set("email", String(email || "").trim().toLowerCase());
+    if (typeof rec.setPassword === "function") rec.setPassword(String(password || ""));
+    else rec.set("password", String(password || ""));
+    app.save(rec);
+    return {
+        id: typeof rec.get === "function" ? rec.get("id") : rec.id,
+        email: typeof rec.get === "function" ? rec.get("email") : rec.email,
+        created: typeof rec.get === "function" ? rec.get("created") : "",
+    };
+}
+
+function pbDeleteSuperuser(app, id) {
+    try {
+        const rec = app.findRecordById("_superusers", String(id || ""));
+        if (rec && typeof app.delete === "function") {
+            app.delete(rec);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function pbUpdateSuperuserPassword(app, email, newPassword) {
+    const rec = app.findAuthRecordByEmail("_superusers", String(email || "").trim().toLowerCase());
+    if (!rec) throw new Error("Admin user not found");
+    if (typeof rec.setPassword === "function") rec.setPassword(String(newPassword || ""));
+    else rec.set("password", String(newPassword || ""));
+    app.save(rec);
+    return true;
+}
+
+function pbRecordAuditLog(app, entry = {}) {
+    if (!app) return false;
+    try {
+        const col = app.findCollectionByNameOrId("store_audit_logs");
+        if (!col) return false;
+        const rec = typeof Record !== "undefined" ? new Record(col) : { _col: col, set(k, v) { this[k] = v; } };
+        rec.set("actor", String(entry.actor || "admin"));
+        rec.set("action", String(entry.action || "unknown"));
+        rec.set("resource_type", String(entry.resource_type || "system"));
+        rec.set("resource_id", String(entry.resource_id || ""));
+        rec.set("summary", String(entry.summary || ""));
+        rec.set("metadata", JSON.stringify(entry.metadata || {}));
+        app.save(rec);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function pbListAuditLogs(app, limit = 100) {
+    try {
+        const rows = app.findRecordsByFilter("store_audit_logs", "id != ''", "-created", Number(limit) || 100, 0);
+        return (rows || []).map((r) => ({
+            id: typeof r.get === "function" ? r.get("id") : r.id,
+            actor: readStr(r, "actor"),
+            action: readStr(r, "action"),
+            resource_type: readStr(r, "resource_type"),
+            resource_id: readStr(r, "resource_id"),
+            summary: readStr(r, "summary"),
+            metadata: readJson(r, "metadata", {}),
+            created: readStr(r, "created") || "",
+        }));
+    } catch (_) {
+        return [];
+    }
+}
+
 module.exports = {
     getPbApp,
     pbListRegions,
@@ -1104,12 +1244,17 @@ module.exports = {
     pbDeleteCart,
     pbSaveOrder,
     pbGetOrder,
+    pbGetOrderByPaymentIntentId,
+    pbGetOrderByIdempotencyKey,
+    pbHasWebhookEvent,
+    pbRecordWebhookEvent,
     pbListOrdersByEmail,
     pbListAllOrders,
     pbListAllCustomers,
     pbGetCustomerByEmail,
     pbGetCustomerById,
     pbGetCustomerByVerificationToken,
+    pbGetCustomerByResetToken,
     pbSaveCustomer,
     pbSaveToken,
     pbGetEmailByToken,
@@ -1174,4 +1319,10 @@ module.exports = {
     pbSaveCampaign,
     pbDeleteCampaign,
     pbVerifySuperuser,
+    pbListSuperusers,
+    pbCreateSuperuser,
+    pbDeleteSuperuser,
+    pbUpdateSuperuserPassword,
+    pbRecordAuditLog,
+    pbListAuditLogs,
 };

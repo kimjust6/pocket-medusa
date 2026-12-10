@@ -43,7 +43,10 @@
                 setCookieHeader(api, 'cart_id', cart.id)
                 response.json(200, { cart, shippingOptions: listShippingOptions(cart) })
             } else if (action === 'complete') {
-                const order = completeCart(session.cartId, session.customer?.email || null)
+                const order = completeCart(session.cartId, session.customer?.email || null, {
+                    idempotencyKey: body.idempotency_key || body.payment_intent_id || '',
+                    paymentIntentId: body.payment_intent_id || '',
+                })
                 const freshCart = getOrCreateCart(null, session.region.id)
                 setCookieHeader(api, 'cart_id', freshCart.id)
                 response.json(200, { order, cart: freshCart })

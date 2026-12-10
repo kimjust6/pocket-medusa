@@ -1,4 +1,5 @@
 const {
+    getEnv,
     DEFAULT_REGION_CODE,
     DEFAULT_LOCALE,
     FREE_SHIPPING_THRESHOLD,
@@ -8,7 +9,8 @@ const {
     PAYMENT_INFO_MAP,
     STORE_PROMO_CODES,
 } = require("./constants.js");
-const { formatMoney, getPercentageDiff } = require("./format.js");
+const { formatMoney, getPercentageDiff, getBaseUrl } = require("./format.js");
+const { getHttpJson, constantTimeEqual } = require("./http.js");
 const { getRegionPolicies, formatDayRange } = require("./store-policies.js");
 const {
     getPbApp,
@@ -22,10 +24,15 @@ const {
     pbDeleteCart,
     pbSaveOrder,
     pbGetOrder,
+    pbGetOrderByPaymentIntentId,
+    pbGetOrderByIdempotencyKey,
+    pbHasWebhookEvent,
+    pbRecordWebhookEvent,
     pbListOrdersByEmail,
     pbGetCustomerByEmail,
     pbGetCustomerById,
     pbGetCustomerByVerificationToken,
+    pbGetCustomerByResetToken,
     pbSaveCustomer,
     pbSaveToken,
     pbGetEmailByToken,
@@ -52,6 +59,46 @@ function sha256Hex(input) {
         return nodeCrypto.createHash("sha256").update(text).digest("hex");
     } catch (_) {
         return text;
+    }
+}
+
+function secureRandomToken(prefix = "", length = 16) {
+    let raw = "";
+    try {
+        if (typeof $security !== "undefined" && typeof $security.randomString === "function") {
+            raw = $security.randomString(length);
+        } else {
+            const nodeCrypto = require("crypto");
+            raw = nodeCrypto.randomBytes(Math.ceil(length / 2)).toString("hex").slice(0, length);
+        }
+    } catch (_) {
+        raw = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+    return `${prefix}${raw}`;
+}
+
+function sendTransactionalEmail({ to, subject, html, text }, deps = {}) {
+    const app = getPbApp(deps);
+    const recipient = String(to || "").trim();
+    if (!app || !recipient || typeof app.newMailClient !== "function" || typeof MailerMessage === "undefined") {
+        return false;
+    }
+    try {
+        const settings = typeof app.settings === "function" ? app.settings() : null;
+        if (settings?.smtp?.enabled === false) return false;
+        const fromAddress = settings?.meta?.senderAddress || getEnv("SMTP_FROM", "noreply@pocketstore.local");
+        const fromName = settings?.meta?.senderName || getEnv("SITE_NAME", "Pocket Store");
+        const message = new MailerMessage({
+            from: { address: fromAddress, name: fromName },
+            to: [{ address: recipient }],
+            subject: String(subject || "Notification"),
+            html: String(html || text || ""),
+            text: String(text || ""),
+        });
+        app.newMailClient().send(message);
+        return true;
+    } catch (_) {
+        return false;
     }
 }
 
@@ -1068,13 +1115,77 @@ function listLocales() {
     return STORE_LOCALES.map((l) => ({ ...l }));
 }
 
+const ZERO_DECIMAL_CURRENCIES = {
+    bif: true, clp: true, djf: true, gnf: true, jpy: true, kmf: true,
+    krw: true, mga: true, pyg: true, rwf: true, ugx: true, vnd: true,
+    vuv: true, xaf: true, xof: true, xpf: true,
+};
+
+function toMinorUnits(amount, currencyCode = "usd") {
+    const code = String(currencyCode || "usd").toLowerCase();
+    const num = Number(amount || 0);
+    return ZERO_DECIMAL_CURRENCIES[code] ? Math.round(num) : Math.round(num * 100);
+}
+
+function encodeFormUrlEncoded(params = {}) {
+    return Object.keys(params)
+        .filter((k) => params[k] !== undefined && params[k] !== null && params[k] !== "")
+        .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(params[k]))}`)
+        .join("&");
+}
+
+function sendHttpRequest(req, deps = {}) {
+    if (typeof deps.httpSend === "function") {
+        return deps.httpSend(req);
+    }
+    if (typeof $http !== "undefined" && typeof $http.send === "function") {
+        return $http.send(req);
+    }
+    throw new Error("HTTP client ($http.send) is not available in this runtime");
+}
+
+function signHmacSha256(data, secret) {
+    if (typeof $security !== "undefined" && typeof $security.hs256 === "function") {
+        return $security.hs256(String(data), String(secret));
+    }
+    try {
+        const nodeCrypto = require("crypto");
+        return nodeCrypto.createHmac("sha256", String(secret)).update(String(data)).digest("hex");
+    } catch (_) {
+        return "";
+    }
+}
+
+function getAdyenCheckoutBaseUrl() {
+    const env = getEnv("ADYEN_ENVIRONMENT", "test").toLowerCase();
+    const prefix = getEnv("ADYEN_LIVE_PREFIX", "");
+    if (env === "live" && prefix) {
+        return `https://${prefix}-checkout-live.adyenpayments.com/checkout/v71`;
+    }
+    return "https://checkout-test.adyen.com/v71";
+}
+
 function listPaymentProviders(regionId) {
+    const stripeKey = getEnv("STRIPE_PUBLISHABLE_KEY");
+    const stripeSecret = getEnv("STRIPE_SECRET_KEY");
+    const adyenClientKey = getEnv("ADYEN_CLIENT_KEY") || getEnv("NEXT_PUBLIC_ADYEN_CLIENT_KEY");
+    const adyenApiKey = getEnv("ADYEN_API_KEY");
     const providers = [
-        { id: "pp_system_default", is_enabled: true },
-        { id: "pp_stripe_stripe", is_enabled: true },
+        { id: "pp_system_default", is_enabled: true, title: "Manual / Test Payment", mode: "test" },
+        {
+            id: "pp_stripe_stripe",
+            is_enabled: true,
+            title: stripeKey && stripeSecret ? "Credit Card (Stripe)" : "Credit Card (Stripe Test Mode)",
+            mode: stripeKey && stripeSecret ? "live" : "test",
+        },
     ];
-    if (typeof process !== "undefined" && (process?.env?.ADYEN_CLIENT_KEY || process?.env?.NEXT_PUBLIC_ADYEN_CLIENT_KEY)) {
-        providers.push({ id: "pp_adyen_adyen", is_enabled: true });
+    if (adyenClientKey || adyenApiKey) {
+        providers.push({
+            id: "pp_adyen_adyen",
+            is_enabled: true,
+            title: adyenClientKey && adyenApiKey ? "Adyen" : "Adyen (Test Mode)",
+            mode: adyenClientKey && adyenApiKey ? "live" : "test",
+        });
     }
     return providers;
 }
@@ -1182,12 +1293,104 @@ function addShippingMethod(cartId, optionId, deps = {}) {
 function createPaymentSession(cartId, providerId = "pp_system_default", data = {}, deps = {}) {
     const cart = getOrCreateCart(cartId, null, deps);
     const existingSessions = cart.payment_collection?.payment_sessions || [];
+    const existingForProvider = existingSessions.find((s) => s.provider_id === providerId);
+    const sessionData = { ...(data || {}) };
+    let sessionStatus = "authorized";
+
+    if (providerId === "pp_stripe_stripe") {
+        const stripeSecretKey = getEnv("STRIPE_SECRET_KEY");
+        if (stripeSecretKey && Number(cart.total || 0) > 0) {
+            const amountMinor = toMinorUnits(cart.total, cart.currency_code);
+            const currency = String(cart.currency_code || "usd").toLowerCase();
+            const existingPiId = sessionData.payment_intent_id || existingForProvider?.data?.payment_intent_id;
+            const url = existingPiId
+                ? `https://api.stripe.com/v1/payment_intents/${encodeURIComponent(existingPiId)}`
+                : "https://api.stripe.com/v1/payment_intents";
+            const formParams = existingPiId
+                ? { amount: amountMinor, currency }
+                : {
+                      amount: amountMinor,
+                      currency,
+                      "automatic_payment_methods[enabled]": "true",
+                      "metadata[cart_id]": cart.id,
+                      receipt_email: cart.email || "",
+                  };
+            const res = sendHttpRequest(
+                {
+                    url,
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${stripeSecretKey}`,
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                    body: encodeFormUrlEncoded(formParams),
+                    timeout: 15,
+                },
+                deps
+            );
+            const json = getHttpJson(res);
+            if (!res || Number(res.statusCode || 0) >= 400 || !json?.id) {
+                throw new Error(json?.error?.message || "Failed to initialize Stripe PaymentIntent");
+            }
+            sessionData.payment_intent_id = json.id;
+            sessionData.client_secret = json.client_secret;
+            sessionData.stripe_status = json.status;
+            sessionData.mode = "live";
+            sessionStatus = json.status === "succeeded" || json.status === "requires_capture" ? "authorized" : "pending";
+        } else {
+            sessionData.mode = "test";
+        }
+    } else if (providerId === "pp_adyen_adyen") {
+        const adyenApiKey = getEnv("ADYEN_API_KEY");
+        const adyenMerchantAccount = getEnv("ADYEN_MERCHANT_ACCOUNT");
+        if (adyenApiKey && adyenMerchantAccount && Number(cart.total || 0) > 0) {
+            const amountMinor = toMinorUnits(cart.total, cart.currency_code);
+            const currency = String(cart.currency_code || "usd").toUpperCase();
+            const returnUrl =
+                sessionData.return_url ||
+                `${getBaseUrl()}/api/payment-return?cart_id=${encodeURIComponent(cart.id)}`;
+            const payload = {
+                merchantAccount: adyenMerchantAccount,
+                amount: { value: amountMinor, currency },
+                reference: cart.id,
+                returnUrl,
+                countryCode: String(cart.shipping_address?.country_code || "US").toUpperCase(),
+                metadata: { cart_id: cart.id },
+            };
+            if (cart.email) payload.shopperEmail = cart.email;
+            const res = sendHttpRequest(
+                {
+                    url: `${getAdyenCheckoutBaseUrl()}/sessions`,
+                    method: "POST",
+                    headers: {
+                        "X-API-Key": adyenApiKey,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify(payload),
+                    timeout: 15,
+                },
+                deps
+            );
+            const json = getHttpJson(res);
+            if (!res || Number(res.statusCode || 0) >= 400 || !json?.id) {
+                throw new Error(json?.message || "Failed to initialize Adyen session");
+            }
+            sessionData.session_id = json.id;
+            sessionData.session_data = json.sessionData;
+            sessionData.payment_intent_id = json.id;
+            sessionData.mode = "live";
+            sessionStatus = "pending";
+        } else {
+            sessionData.mode = "test";
+        }
+    }
+
     const session = {
-        id: `payses_${Date.now().toString(36)}`,
+        id: existingForProvider?.id || `payses_${Date.now().toString(36)}`,
         provider_id: providerId,
-        status: "authorized",
+        status: sessionStatus,
         amount: cart.total,
-        data: data || {},
+        data: sessionData,
     };
     const otherSessions = existingSessions.filter((s) => s.provider_id !== providerId);
     cart.payment_collection = {
@@ -1195,6 +1398,79 @@ function createPaymentSession(cartId, providerId = "pp_system_default", data = {
         payment_sessions: [session, ...otherSessions],
     };
     return saveCartState(cart, deps);
+}
+
+function verifyPaymentSession(cart, deps = {}) {
+    if (!cart || Number(cart.total || 0) <= 0 || deps.skipPaymentVerification) {
+        return { verified: true, payment_intent_id: deps.paymentIntentId || "" };
+    }
+    const paySession = cart.payment_collection?.payment_sessions?.[0];
+    if (!paySession) {
+        return { verified: true, payment_intent_id: deps.paymentIntentId || "" };
+    }
+    const providerId = paySession.provider_id;
+    const piId = deps.paymentIntentId || paySession.data?.payment_intent_id || "";
+
+    if (providerId === "pp_stripe_stripe") {
+        const stripeSecretKey = getEnv("STRIPE_SECRET_KEY");
+        if (stripeSecretKey && piId) {
+            const res = sendHttpRequest(
+                {
+                    url: `https://api.stripe.com/v1/payment_intents/${encodeURIComponent(piId)}`,
+                    method: "GET",
+                    headers: { Authorization: `Bearer ${stripeSecretKey}` },
+                    timeout: 15,
+                },
+                deps
+            );
+            const json = getHttpJson(res);
+            if (!res || Number(res.statusCode || 0) >= 400 || !json?.id) {
+                throw new Error(json?.error?.message || "Could not verify Stripe PaymentIntent");
+            }
+            if (json.status !== "succeeded" && json.status !== "requires_capture") {
+                throw new Error(`Stripe payment not completed (status: ${json.status})`);
+            }
+            paySession.status = "authorized";
+            paySession.data = { ...(paySession.data || {}), stripe_status: json.status, payment_intent_id: json.id };
+            saveCartState(cart, deps);
+            return { verified: true, payment_intent_id: json.id };
+        }
+    } else if (providerId === "pp_adyen_adyen") {
+        const adyenApiKey = getEnv("ADYEN_API_KEY");
+        const adyenMerchantAccount = getEnv("ADYEN_MERCHANT_ACCOUNT");
+        if (adyenApiKey && adyenMerchantAccount) {
+            const redirectResult = deps.redirectResult || paySession.data?.redirectResult;
+            if (redirectResult) {
+                const res = sendHttpRequest(
+                    {
+                        url: `${getAdyenCheckoutBaseUrl()}/payments/details`,
+                        method: "POST",
+                        headers: {
+                            "X-API-Key": adyenApiKey,
+                            "Content-Type": "application/json",
+                        },
+                        body: JSON.stringify({ details: { redirectResult } }),
+                        timeout: 15,
+                    },
+                    deps
+                );
+                const json = getHttpJson(res);
+                const code = String(json?.resultCode || "");
+                if (!res || Number(res.statusCode || 0) >= 400 || !["Authorised", "Pending", "Received"].includes(code)) {
+                    throw new Error(json?.refusalReason || json?.message || `Adyen payment not authorized (${code || "unknown"})`);
+                }
+                const ref = json.pspReference || piId;
+                paySession.status = "authorized";
+                paySession.data = { ...(paySession.data || {}), resultCode: code, pspReference: ref, payment_intent_id: ref };
+                saveCartState(cart, deps);
+                return { verified: true, payment_intent_id: ref };
+            }
+            if (paySession.status !== "authorized") {
+                throw new Error("Adyen payment session has not been authorized");
+            }
+        }
+    }
+    return { verified: true, payment_intent_id: piId };
 }
 
 function updatePaymentSession(cartId, sessionId, data = {}, deps = {}) {
@@ -1210,6 +1486,23 @@ function updatePaymentSession(cartId, sessionId, data = {}, deps = {}) {
 function completeCart(cartId, customerEmail = null, deps = {}) {
     const state = getDemoState();
     const app = getPbApp(deps);
+    const idempotencyKey = String(deps.idempotencyKey || "").trim();
+    const incomingPiId = String(deps.paymentIntentId || "").trim();
+
+    // Idempotent lookup before reading/mutating cart
+    if (idempotencyKey) {
+        const existingByKey = app
+            ? pbGetOrderByIdempotencyKey(app, idempotencyKey)
+            : Object.values(state.orders).find((o) => o.idempotency_key === idempotencyKey) || null;
+        if (existingByKey) return existingByKey;
+    }
+    if (incomingPiId) {
+        const existingByPi = app
+            ? pbGetOrderByPaymentIntentId(app, incomingPiId)
+            : Object.values(state.orders).find((o) => o.payment_intent_id === incomingPiId) || null;
+        if (existingByPi) return existingByPi;
+    }
+
     const cart = getOrCreateCart(cartId, null, deps);
     if (!cart.items || cart.items.length === 0) {
         throw new Error("Cannot place order with an empty cart");
@@ -1228,6 +1521,15 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
     }
 
     const refreshed = getOrCreateCart(cart.id, null, deps);
+    const payVerification = verifyPaymentSession(refreshed, deps);
+    const resolvedPiId = incomingPiId || payVerification.payment_intent_id || refreshed.payment_collection?.payment_sessions?.[0]?.data?.payment_intent_id || "";
+
+    if (resolvedPiId) {
+        const existingByPi = app
+            ? pbGetOrderByPaymentIntentId(app, resolvedPiId)
+            : Object.values(state.orders).find((o) => o.payment_intent_id === resolvedPiId) || null;
+        if (existingByPi) return existingByPi;
+    }
 
     // 1. Validate available stock upfront before creating order or mutating inventory
     const catalog = getCatalogBackend(deps);
@@ -1258,29 +1560,6 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
     state.orderCounter = Math.max(state.orderCounter, displayId);
     const orderId = `order_${displayId}`;
 
-    // 2. Decrement variant inventory & record store_reservations
-    for (let i = 0; i < matchedItems.length; i++) {
-        const { item, prod, variant, invItem, qty } = matchedItems[i];
-        if (variant && variant.manage_inventory && !variant.allow_backorder) {
-            variant.inventory_quantity = Math.max(0, Number(variant.inventory_quantity || 0) - qty);
-            if (app && prod) pbSaveProductVariants(app, prod.id, prod.variants);
-        }
-        if (invItem && (!variant || variant.manage_inventory)) {
-            invItem.reserved_quantity = Number(invItem.reserved_quantity || 0) + qty;
-            if (app) {
-                pbSaveInventoryItem(app, invItem);
-                pbSaveReservation(app, {
-                    id: `res_${orderId}_${item.id || variant?.id || i}`,
-                    inventory_item_id: invItem.id,
-                    location_id: invItem.location_id || "loc_eu",
-                    line_item_id: item.id || "",
-                    order_id: orderId,
-                    quantity: qty,
-                    description: `Order #${displayId} (${item.product_title || item.title || variant?.title || variant?.sku || ""})`,
-                });
-            }
-        }
-    }
     const order = {
         id: orderId,
         display_id: displayId,
@@ -1307,28 +1586,71 @@ function completeCart(cartId, customerEmail = null, deps = {}) {
         formatted_tax_total: refreshed.formatted_tax_total,
         formatted_total: refreshed.formatted_total,
         created_at: new Date().toISOString(),
-        transfer_token: `tr_${Math.random().toString(36).slice(2, 10)}`,
+        idempotency_key: idempotencyKey || "",
+        payment_intent_id: resolvedPiId || "",
+        transfer_token: secureRandomToken("tr_", 16),
         transfer_status: "none",
     };
 
-    state.orders[orderId] = order;
-    if (app) {
-        pbSaveOrder(app, order);
-        pbDeleteCart(app, refreshed.id);
-        if (Array.isArray(refreshed.promotions) && refreshed.promotions.length > 0) {
-            const dbPromos = pbListPromotions(app) || [];
-            refreshed.promotions.forEach((applied) => {
-                const dbPromo = dbPromos.find((p) => p.code === applied.code || (applied.id && p.id === applied.id));
-                if (dbPromo) {
-                    dbPromo.used_count = Number(dbPromo.used_count || 0) + 1;
-                    pbSavePromotion(app, dbPromo);
+    const commitCompletion = (txApp) => {
+        for (let i = 0; i < matchedItems.length; i++) {
+            const { item, prod, variant, invItem, qty } = matchedItems[i];
+            if (variant && variant.manage_inventory && !variant.allow_backorder) {
+                variant.inventory_quantity = Math.max(0, Number(variant.inventory_quantity || 0) - qty);
+                if (txApp && prod) pbSaveProductVariants(txApp, prod.id, prod.variants);
+            }
+            if (invItem && (!variant || variant.manage_inventory)) {
+                invItem.reserved_quantity = Number(invItem.reserved_quantity || 0) + qty;
+                if (txApp) {
+                    pbSaveInventoryItem(txApp, invItem);
+                    pbSaveReservation(txApp, {
+                        id: `res_${orderId}_${item.id || variant?.id || i}`,
+                        inventory_item_id: invItem.id,
+                        location_id: invItem.location_id || "loc_eu",
+                        line_item_id: item.id || "",
+                        order_id: orderId,
+                        quantity: qty,
+                        description: `Order #${displayId} (${item.product_title || item.title || variant?.title || variant?.sku || ""})`,
+                    });
                 }
-            });
+            }
         }
+        if (txApp) {
+            pbSaveOrder(txApp, order);
+            pbDeleteCart(txApp, refreshed.id);
+            if (Array.isArray(refreshed.promotions) && refreshed.promotions.length > 0) {
+                const dbPromos = pbListPromotions(txApp) || [];
+                refreshed.promotions.forEach((applied) => {
+                    const dbPromo = dbPromos.find((p) => p.code === applied.code || (applied.id && p.id === applied.id));
+                    if (dbPromo) {
+                        dbPromo.used_count = Number(dbPromo.used_count || 0) + 1;
+                        pbSavePromotion(txApp, dbPromo);
+                    }
+                });
+            }
+        }
+    };
+
+    if (app && typeof app.runInTransaction === "function") {
+        app.runInTransaction((txApp) => commitCompletion(txApp));
     } else {
+        commitCompletion(app);
+    }
+
+    state.orders[orderId] = order;
+    if (!app) {
         persistOrderToPocketBase(order);
     }
     delete state.carts[refreshed.id];
+    if (order.email && !order.email.endsWith("@pocketstore.example")) {
+        const orderUrl = `${getBaseUrl()}/order/${order.id}/confirmed`;
+        sendTransactionalEmail({
+            to: order.email,
+            subject: `Order #${order.display_id} confirmed`,
+            html: `<p>Thank you for your order #${order.display_id} (${order.formatted_total}). <a href="${orderUrl}">View Order</a></p>`,
+            text: `Thank you for your order #${order.display_id} (${order.formatted_total}): ${orderUrl}`,
+        }, deps);
+    }
     return order;
 }
 
@@ -1379,7 +1701,7 @@ function registerCustomer({ email, password, first_name, last_name, phone, requi
     const existing = app ? pbGetCustomerByEmail(app, cleanEmail) : state.customers[cleanEmail];
     if (existing) throw new Error("Account already exists");
     const verificationToken = require_verification
-        ? `ver_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+        ? secureRandomToken("ver_", 20)
         : "";
     const customer = {
         id: `cus_${Date.now().toString(36)}`,
@@ -1395,13 +1717,22 @@ function registerCustomer({ email, password, first_name, last_name, phone, requi
     };
     const token = require_verification
         ? null
-        : `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        : secureRandomToken("tok_", 20);
     if (app) {
         pbSaveCustomer(app, customer);
         if (token) pbSaveToken(app, token, customer.id, cleanEmail);
     } else {
         state.customers[cleanEmail] = customer;
         if (token) state.tokens[token] = cleanEmail;
+    }
+    if (require_verification && verificationToken) {
+        const verifyUrl = `${getBaseUrl()}/verify-account?token=${encodeURIComponent(verificationToken)}`;
+        sendTransactionalEmail({
+            to: cleanEmail,
+            subject: "Verify your account",
+            html: `<p>Welcome! Please verify your email address by clicking <a href="${verifyUrl}">Verify Account</a>.</p>`,
+            text: `Welcome! Verify your account: ${verifyUrl}`,
+        }, deps);
     }
     return {
         token,
@@ -1424,7 +1755,7 @@ function loginCustomer({ email, password }, deps = {}) {
         err.code = "verification_required";
         throw err;
     }
-    const token = `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const token = secureRandomToken("tok_", 20);
     if (app) pbSaveToken(app, token, customer.id, cleanEmail);
     else state.tokens[token] = cleanEmail;
     return { token, customer: sanitizeCustomer(customer) };
@@ -1445,14 +1776,69 @@ function requestVerificationEmail(email, deps = {}) {
     const cleanEmail = String(email || "").trim().toLowerCase();
     const customer = (app && pbGetCustomerByEmail(app, cleanEmail)) || state.customers[cleanEmail];
     if (!customer) throw new Error("Account not found");
-    const verificationToken = `ver_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const verificationToken = secureRandomToken("ver_", 20);
     customer.verification_token = verificationToken;
     customer.verification_expires_at = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
     if (app) pbSaveCustomer(app, customer);
+    const verifyUrl = `/verify-account?token=${encodeURIComponent(verificationToken)}`;
+    sendTransactionalEmail({
+        to: cleanEmail,
+        subject: "Verify your email address",
+        html: `<p>Click <a href="${getBaseUrl()}${verifyUrl}">here</a> to verify your account.</p>`,
+        text: `Verify your account: ${getBaseUrl()}${verifyUrl}`,
+    }, deps);
     return {
         verification_token: verificationToken,
-        verify_url: `/verify-account?token=${encodeURIComponent(verificationToken)}`,
+        verify_url: verifyUrl,
     };
+}
+
+function requestCustomerPasswordReset(email, deps = {}) {
+    const state = getDemoState();
+    const app = getPbApp(deps);
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) throw new Error("Valid email is required");
+    const customer = (app && pbGetCustomerByEmail(app, cleanEmail)) || state.customers[cleanEmail];
+    if (!customer) {
+        return { ok: true };
+    }
+    const resetToken = secureRandomToken("rst_", 24);
+    customer.reset_token = resetToken;
+    customer.reset_expires_at = new Date(Date.now() + 1000 * 60 * 60).toISOString();
+    if (app) pbSaveCustomer(app, customer);
+    const resetUrl = `/account/reset-password?token=${encodeURIComponent(resetToken)}`;
+    sendTransactionalEmail({
+        to: cleanEmail,
+        subject: "Reset your password",
+        html: `<p>We received a password reset request. <a href="${getBaseUrl()}${resetUrl}">Reset Password</a></p>`,
+        text: `Reset your password: ${getBaseUrl()}${resetUrl}`,
+    }, deps);
+    return { ok: true, reset_token: resetToken, reset_url: resetUrl };
+}
+
+function resetCustomerPassword(token, newPassword, deps = {}) {
+    const cleanToken = String(token || "").trim();
+    const pass = String(newPassword || "");
+    if (!cleanToken) throw new Error("Reset token is required");
+    if (pass.length < 6) throw new Error("Password must be at least 6 characters");
+    const state = getDemoState();
+    const app = getPbApp(deps);
+    let customer = app ? pbGetCustomerByResetToken(app, cleanToken) : null;
+    if (!customer) {
+        customer = Object.values(state.customers).find((c) => c.reset_token === cleanToken) || null;
+    }
+    if (!customer) throw new Error("Invalid or expired reset token");
+    if (customer.reset_expires_at) {
+        const expMs = Date.parse(customer.reset_expires_at);
+        if (!Number.isNaN(expMs) && expMs < Date.now()) {
+            throw new Error("Reset token has expired");
+        }
+    }
+    customer.password = hashPassword(pass);
+    customer.reset_token = "";
+    customer.reset_expires_at = "";
+    if (app) pbSaveCustomer(app, customer);
+    return { ok: true, email: customer.email };
 }
 
 function confirmEmailVerification(verificationToken, deps = {}) {
@@ -1474,7 +1860,7 @@ function confirmEmailVerification(verificationToken, deps = {}) {
     customer.verified = true;
     customer.verification_token = "";
     customer.verification_expires_at = "";
-    const sessionToken = `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const sessionToken = secureRandomToken("tok_", 20);
     if (app) {
         pbSaveCustomer(app, customer);
         pbSaveToken(app, sessionToken, customer.id, customer.email);
@@ -1600,9 +1986,16 @@ function requestOrderTransfer(orderId, targetEmail, deps = {}) {
     order.transfer_status = "pending";
     const app = getPbApp(deps);
     if (app) pbSaveOrder(app, order);
+    const transferUrl = `/order/${order.id}/transfer/${order.transfer_token}`;
+    sendTransactionalEmail({
+        to: email,
+        subject: `Order #${order.display_id || order.id} transfer request`,
+        html: `<p>You have been invited to claim order #${order.display_id || order.id}. <a href="${getBaseUrl()}${transferUrl}">Review Transfer</a></p>`,
+        text: `Review order transfer: ${getBaseUrl()}${transferUrl}`,
+    }, deps);
     return {
         order,
-        transfer_url: `/order/${order.id}/transfer/${order.transfer_token}`,
+        transfer_url: transferUrl,
     };
 }
 
@@ -1785,6 +2178,156 @@ function listCustomerOrders(token, optsOrDeps = {}, maybeDeps = {}) {
     return orders.slice(offset, offset + limit);
 }
 
+function verifyStripeSignature(rawBody, sigHeader, secret, toleranceSec = 300) {
+    if (!secret || !sigHeader) return false;
+    const parts = String(sigHeader)
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+    let timestamp = "";
+    const v1Sigs = [];
+    parts.forEach((p) => {
+        const idx = p.indexOf("=");
+        if (idx <= 0) return;
+        const k = p.slice(0, idx).trim();
+        const v = p.slice(idx + 1).trim();
+        if (k === "t") timestamp = v;
+        if (k === "v1") v1Sigs.push(v);
+    });
+    if (!timestamp || v1Sigs.length === 0) return false;
+    if (toleranceSec > 0) {
+        const tsNum = Number(timestamp);
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > toleranceSec) {
+            return false;
+        }
+    }
+    const expected = signHmacSha256(`${timestamp}.${rawBody}`, secret);
+    if (!expected) return false;
+    return v1Sigs.some((sig) => constantTimeEqual(sig, expected));
+}
+
+function handleStripeWebhook(rawBody, sigHeader, deps = {}) {
+    const secret = deps.webhookSecret !== undefined ? deps.webhookSecret : getEnv("STRIPE_WEBHOOK_SECRET");
+    if (!secret) {
+        return { status: 400, body: { error: "Stripe webhook secret not configured" } };
+    }
+    if (!verifyStripeSignature(rawBody, sigHeader, secret, deps.toleranceSec ?? 300)) {
+        return { status: 400, body: { error: "Invalid Stripe webhook signature" } };
+    }
+    let event = null;
+    try {
+        event = typeof rawBody === "string" ? JSON.parse(rawBody) : rawBody;
+    } catch (_) {
+        return { status: 400, body: { error: "Invalid JSON payload" } };
+    }
+    if (!event?.id || !event?.type) {
+        return { status: 400, body: { error: "Missing Stripe event id or type" } };
+    }
+
+    const app = getPbApp(deps);
+    const state = getDemoState();
+    state.webhookEvents = state.webhookEvents || {};
+    const alreadyProcessed = app ? pbHasWebhookEvent(app, event.id) : !!state.webhookEvents[event.id];
+    if (alreadyProcessed) {
+        return { status: 200, body: { received: true, duplicate: true } };
+    }
+
+    let orderId = null;
+    if (event.type === "payment_intent.succeeded") {
+        const pi = event.data?.object || {};
+        const piId = String(pi.id || "").trim();
+        const cartId = String(pi.metadata?.cart_id || "").trim();
+        if (piId) {
+            const existingOrder = app
+                ? pbGetOrderByPaymentIntentId(app, piId)
+                : Object.values(state.orders).find((o) => o.payment_intent_id === piId) || null;
+            if (existingOrder) {
+                orderId = existingOrder.id;
+            } else if (cartId) {
+                try {
+                    const order = completeCart(cartId, pi.receipt_email || null, {
+                        ...deps,
+                        paymentIntentId: piId,
+                        idempotencyKey: piId,
+                        skipPaymentVerification: true,
+                    });
+                    orderId = order?.id || null;
+                } catch (err) {
+                    return { status: 400, body: { error: err?.message || "Failed to complete cart from webhook" } };
+                }
+            }
+        }
+    }
+
+    const evtRecord = {
+        event_id: event.id,
+        provider: "stripe",
+        type: event.type,
+        payload: event,
+        processed_at: new Date().toISOString(),
+    };
+    if (app) pbRecordWebhookEvent(app, evtRecord);
+    else state.webhookEvents[event.id] = evtRecord;
+
+    return { status: 200, body: { received: true, order_id: orderId } };
+}
+
+function handleAdyenWebhook(rawBody, deps = {}) {
+    let payload = null;
+    try {
+        payload = typeof rawBody === "string" ? JSON.parse(rawBody) : rawBody;
+    } catch (_) {
+        return { status: 400, body: { error: "Invalid JSON payload" } };
+    }
+    const items = Array.isArray(payload?.notificationItems) ? payload.notificationItems : [];
+    const app = getPbApp(deps);
+    const state = getDemoState();
+    state.webhookEvents = state.webhookEvents || {};
+    const processedOrders = [];
+
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i]?.NotificationRequestItem || items[i];
+        if (!item || !item.pspReference) continue;
+        const eventId = `adyen_${item.pspReference}_${item.eventCode || "UNKNOWN"}`;
+        const already = app ? pbHasWebhookEvent(app, eventId) : !!state.webhookEvents[eventId];
+        if (already) continue;
+
+        if (item.eventCode === "AUTHORISATION" && String(item.success).toLowerCase() === "true") {
+            const piId = String(item.pspReference).trim();
+            const cartId = String(item.merchantReference || item.additionalData?.["metadata.cart_id"] || "").trim();
+            const existingOrder = app
+                ? pbGetOrderByPaymentIntentId(app, piId)
+                : Object.values(state.orders).find((o) => o.payment_intent_id === piId) || null;
+            if (existingOrder) {
+                processedOrders.push(existingOrder.id);
+            } else if (cartId) {
+                try {
+                    const order = completeCart(cartId, item.additionalData?.shopperEmail || null, {
+                        ...deps,
+                        paymentIntentId: piId,
+                        idempotencyKey: piId,
+                        skipPaymentVerification: true,
+                    });
+                    if (order?.id) processedOrders.push(order.id);
+                } catch (_) {}
+            }
+        }
+
+        const evtRecord = {
+            event_id: eventId,
+            provider: "adyen",
+            type: item.eventCode || "UNKNOWN",
+            payload: item,
+            processed_at: new Date().toISOString(),
+        };
+        if (app) pbRecordWebhookEvent(app, evtRecord);
+        else state.webhookEvents[eventId] = evtRecord;
+    }
+
+    return { status: 200, body: { notificationResponse: "[accepted]", order_ids: processedOrders } };
+}
+
 module.exports = {
     listRegions,
     resolveRegionSync,
@@ -1818,6 +2361,10 @@ module.exports = {
     addShippingMethod,
     createPaymentSession,
     updatePaymentSession,
+    verifyPaymentSession,
+    verifyStripeSignature,
+    handleStripeWebhook,
+    handleAdyenWebhook,
     completeCart,
     getOrder,
     requestOrderTransfer,
@@ -1828,6 +2375,9 @@ module.exports = {
     logoutCustomer,
     requestVerificationEmail,
     confirmEmailVerification,
+    requestCustomerPasswordReset,
+    resetCustomerPassword,
+    sendTransactionalEmail,
     getCustomer,
     updateCustomer,
     addCustomerAddress,

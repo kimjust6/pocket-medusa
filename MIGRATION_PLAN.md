@@ -32,6 +32,8 @@ This document tracks the migration of **`commerce-starter`** (Medusa v2 `@medusa
 - Typo-tolerant fuzzy search (edit distance `<= 1`) in `listProducts`.
 - Expanded `tests/admin.test.js` and `tests/store.test.js` (24/24 tests passing).
 - Wired active `store_price_lists` (`sale`/`override`, `starts_at`/`ends_at`, `customer_group_ids`), `store_shipping_options` (with `service_zone_countries` & `min_subtotal`), upfront stock validation, `store_reservations` creation on checkout, and `receiveAdminReturn` restocking.
+- Implemented storefront min/max price-range filtering, DaisyUI `skeleton` loading states, variant-linked image switching on PDP, and `/admin/regions` store policy metadata editing (`return_window_days`, `free_returns`, shipping/handling/transit windows).
+- Fixed PocketPages `/api/store/products` route shadowing (`[handle]/index.ejs`) and `CatalogView` filter-state syncing across Vue Router transitions.
 
 ---
 
@@ -44,53 +46,57 @@ This document tracks the migration of **`commerce-starter`** (Medusa v2 `@medusa
   2. Client-side (`pb_public/js/app.js`): Dynamically load Stripe.js / Adyen Web SDK only when `STRIPE_PUBLISHABLE_KEY` or `ADYEN_CLIENT_KEY` is present in `appConfig` and the user selects that provider in `CheckoutView`.
   3. Verify `api/payment-return/index.ejs` confirms the PaymentIntent / Adyen session before calling `completeCart`, and add idempotent webhook endpoints (`api/webhooks/stripe`, `api/webhooks/adyen`) so orders still finalize if the customer closes the browser before redirecting back.
 
-### Next Change 3: Product Media Upload (PocketBase File Storage)
-- **Gap**: `store_products.gallery` (file field) was added in `1796000009`, but `/admin/products/:id` only accepts a `thumbnail` URL string.
+### Next Change 2: Product Media Upload & Price List Row Editor
+- **Gap**: `store_products.gallery` (file field) was added in `1796000009`, but `/admin/products/:id` only accepts a `thumbnail` URL string. In addition, the `editingPriceList` modal in `pb_public/js/admin.js` only edits `title`, `type`, `status`, and `description`—it lacks UI controls for `starts_at`, `ends_at`, `customer_group_ids`, and `prices` rows (`variant_id`, `currency_code`, `amount`).
 - **What to do**:
   1. Add an upload endpoint (`api/admin/uploads/index.ejs` or `multipart/form-data` support in `api/admin/products/index.ejs`) that attaches files to `store_products.gallery` and returns `/api/files/store_products/<recordId>/<filename>`.
   2. Add drag-and-drop / file picker UI in `/admin/products/:id` to upload, reorder, and set `thumbnail` from `gallery`.
+  3. Add schedule (`starts_at`/`ends_at`), `customer_group_ids` multi-select, and variant `prices` row editor to the `/admin/price-lists` modal.
 
-### Next Change 4: Admin Users, Audit Logs & Order Address Editing UI
+### Next Change 3: Admin Users, Audit Logs & Order Address Editing UI
 - **Gap**: Admin auth only uses PocketBase `_superusers` or a single `ADMIN_EMAIL` env var; `update_addresses` is already implemented in `pb_hooks/pages/utils/admin.js` (`updateAdminOrder`), but `/admin/orders/:id` doesn't have an inline "Edit Addresses / Email" modal yet.
 - **What to do**:
   1. Add inline "Edit Email / Shipping Address" modal on `/admin/orders/:id`.
   2. Add `/admin/settings/users` (list/create/delete `_superusers` or invited staff), `/admin/settings/workflows` (view recent order/return events), and `/admin/settings/profile` (change theme/password).
 
-### Next Change 5: Storefront Auth Polish, Transactional Emails & Demo Seed
+### Next Change 4: Storefront Auth Polish, Transactional Emails & Demo Seed
 - **Gap**: Email verification generates a token in `store_customers`, and order transfers generate `transfer_url`, but neither sends an email; there is no Forgot/Reset Password flow; and there is no bulk demo product seeder equivalent to `commerce-starter/apps/backend/src/scripts/seed-demo-products.ts`.
 - **What to do**:
   1. Wire `$app.newMailClient()` in `medusa.js` (guarded when SMTP is configured) for verification emails, password reset tokens, order confirmations, and order transfer invitations.
   2. Add `/account/forgot-password` and `/account/reset-password` views in `pb_public/js/app.js`.
   3. Add a deterministic 50-product demo seed script (matching `seed-demo-products.ts` in `commerce-starter`) so storefront pagination, option facets, and collections can be tested at realistic scale.
 
-### Next Change 6: Remaining Storefront & Search Parity (`commerce-starter` Extras)
-- **Gap**: `pocket-medusa` already has faceted search (`categories`, `collections`, `labels`, `options`, `on_sale`), `/order/:id/transfer/:token`, `/buy/:items`, `/cart/add`, `/cart/resume/:cartId`, `/llms.txt`, `/ucp/*`, and `/products/:handle/markdown`. Remaining `commerce-starter` storefront features include:
-  - Price-range filtering (`store-refinements/price-range.tsx` — `price_min` / `price_max`).
-  - Skeleton loading states (`modules/skeletons/`).
-  - Variant-specific image gallery filtering on the Product Detail Page (highlighting/filtering images tied to the selected variant).
-  - Region store policies (`return_window_days`, `free_returns`, `shipping_rate`, `handling_days_min/max`, `transit_days_min/max` in `store_regions.metadata`) editable in `/admin/regions`.
-  - UI i18n translations (beyond `/api/store/locales` + `LocaleSelector`, which currently only switch locale metadata without translating UI copy).
-  - Optional `/:countryCode/` URL routing (currently handled via region selector/cookie).
+### Next Change 5: Remaining Storefront i18n & Optional `/:countryCode/` Routing
+- **Gap**: `/api/store/locales` and `LocaleSelector` switch locale metadata, but UI copy is English-only (no translation dictionary), and routes do not use a `/:countryCode/` URL prefix (handled via region cookie/selector instead).
 - **What to do**:
-  1. Add min/max price range filter inputs to `CatalogView` and `listProducts` (`price_min` / `price_max`).
-  2. Add DaisyUI `skeleton` placeholders on catalog, product detail, and cart views while async fetches are in flight.
-  3. Support variant-linked images in `ProductDetailView` (switching/filtering the gallery when a variant is selected).
-  4. Expose `store_regions.metadata` store policy fields in `/admin/regions` edit modal so shipping/returns policy pages (`shipping.ejs`, `returns.ejs`) can be configured from Admin.
-  5. Wire `STORE_LOCALES` to a lightweight client/SSR translation dictionary if multi-language UI copy is needed, and optionally add `/:countryCode/` middleware if strict URL parity with Next.js `commerce-starter` is required.
+  1. Wire `STORE_LOCALES` to a lightweight client/SSR translation dictionary if multi-language UI copy is needed.
+  2. Optionally add `/:countryCode/` routing middleware if strict URL parity with Next.js `commerce-starter` is required.
 
-### Next Change 7: Production Hardening, Transactions & Live E2E Tests
-- **Gap**: `tests/admin.test.js` and `tests/store.test.js` test JS helpers with in-memory/mocked state rather than live PocketBase HTTP routes and migrations; checkout and promotion usage updates are not wrapped in SQLite transactions; and some tokens (e.g., `transfer_token`) use `Math.random()`.
+### Next Change 6: Production Hardening, Transactions & Live E2E Tests
+- **Gap**: `tests/admin.test.js` and `tests/store.test.js` test JS helpers with in-memory/mocked state rather than live PocketBase HTTP routes and migrations; checkout and promotion usage updates are not wrapped in SQLite transactions; `process.env` is referenced directly in a few places; and some tokens (e.g., `transfer_token`) use `Math.random()`.
 - **What to do**:
-  1. Wrap `completeCart` (inventory deduction, reservation creation, promo `usage_count` increment, order creation, cart deletion) in `$app.runInTransaction(...)`.
-  2. Replace `Math.random()` token generation with `$security.randomString(...)` (Goja) / `crypto.randomBytes` (Node), and add idempotency keys on checkout/order completion.
-  3. Add an automated PocketBase boot + HTTP smoke test (`tests/e2e-pb.test.js`) that runs migrations on a fresh temp `--dir` and exercises `/api/store/*` and `/api/admin/*`.
+  1. Introduce a shared `getEnv(key, fallback)` helper checking `$os.getenv(key)` first and `process.env[key]` second.
+  2. Wrap `completeCart` (inventory deduction, reservation creation, promo `usage_count` increment, order creation, cart deletion) in `$app.runInTransaction(...)`.
+  3. Replace `Math.random()` token generation with `$security.randomString(...)` (Goja) / `crypto.randomBytes` (Node), and add idempotency keys on checkout/order completion.
+  4. Add an automated PocketBase boot + HTTP smoke test (`tests/e2e-pb.test.js`) that runs migrations on a fresh temp `--dir` and exercises `/api/store/*` and `/api/admin/*`.
 
-### Next Change 8: Standalone Application Cleanup (Decouple from `pocket-blog` & `commerce-starter`)
+### Next Change 7: Standalone Application Cleanup (Decouple from `pocket-blog` & `commerce-starter`)
 - **Gap**: `pocket-medusa` was bootstrapped from `pocket-blog` and still contains legacy non-store migrations/artifacts (`climbing_logs`, `blogposts` migrations `1776990211`–`1782355440`, `pb_hooks/pages/utils/pocket.js`), `AGENTS.md` still references `pocket-blog`, and `package.json` still has `pocket-blog` repository metadata and a `push2` script referencing `my-blog`.
 - **What to do**:
   1. Remove or archive `climbing_logs` migrations/data and any unused `pocket-blog` helpers in `pocket.js` (or explicitly keep `blogposts` only if used for content-driven commerce).
   2. Update `AGENTS.md`, `package.json` (`repository`, `keywords`, `scripts`), and `README.md` so `pocket-medusa` is cleanly documented and deployable as a standalone e-commerce application with zero dependency on `commerce-starter/`.
   3. Verify a clean boot (`rm -rf pb_data && npm run build && npm test && npm run start`) succeeds standalone.
+
+### Planned Database Migrations (`pb_migrations/`)
+- **Required for Remaining Parity**:
+  1. `1796000010_store_auth_hardening.js` (**Next Change 4**): Add `reset_token` (text, indexed) and `reset_expires_at` (text) to `store_customers` for `/account/forgot-password` and `/account/reset-password`.
+  2. `1796000011_store_payments_idempotency.js` (**Next Changes 1 & 6**): Add `idempotency_key` and `payment_intent_id` (unique/indexed text fields) to `store_orders` and create `store_webhook_events` (`event_id` unique, `provider`, `type`, `payload`, `processed_at`) to prevent duplicate orders from retried Stripe/Adyen webhooks or double-submits.
+  3. `1796000012_store_audit_logs.js` (**Next Change 3**): Create `store_audit_logs` (`actor`, `action`, `resource_type`, `resource_id`, `summary`, `metadata`) for `/admin/settings/workflows` cross-resource audit history.
+  4. **Legacy Cleanup (`Next Change 7`)**: Remove `climbing_logs` migrations (`1781063373`, `1781063374`, `1782355418`)—and `blogposts` if not used for content-driven commerce—with a cleanup migration if upgrading an existing `pb_data`.
+- **Optional / Post-Parity Migrations**:
+  - `store_stock_alerts` (`email`, `product_id`, `variant_id`, `notified_at`) for back-in-stock notifications.
+  - `store_analytics_events` (`event`, `product_id`, `cart_id`, `metadata`) for local storefront funnel metrics in `/admin/overview`.
+  - *(Note: The 50-product demo seeder in Next Change 4 should remain a CLI/HTTP script like `scripts/seed-demo-products.mjs`, not an auto-running `pb_migrations/` file, so production databases are not auto-seeded.)*
 
 ---
 
@@ -111,10 +117,15 @@ This document tracks the migration of **`commerce-starter`** (Medusa v2 `@medusa
 4. **SQLite Write Serialization & Idempotency**:
    - Unlike PostgreSQL in `commerce-starter`, SQLite serializes writes. Keep `$app.runInTransaction` blocks short and focused (no external `$http.send()` calls to Stripe/Adyen *inside* a DB transaction!). Call Stripe/Adyen first, then open the transaction to record the order and decrement stock, keyed by an `idempotency_key` / `payment_intent_id`.
 
-### Ideas Worth Exploring (Beyond `commerce-starter` Parity)
+### Nice-to-Haves & Post-Parity Enhancements (Beyond `commerce-starter`)
 - **PocketBase Realtime Admin Feed**: Use PocketBase's built-in SSE (`/api/realtime`) in `/admin` so new orders, low-stock alerts, and return requests appear live in the dashboard without manual refresh or polling.
 - **Content-Driven Commerce (Blog + Store Synergy)**: Because `pocket-medusa` already shares a PocketBase instance with `blogposts`, add a lightweight shortcode or product-embed block so blog posts/guides can render live-priced `ProductCard` / one-click `/cart/add` buttons directly inside editorial content.
-- **Agentic Commerce (`/ucp`) Alignment**: `pocket-medusa` already includes `.well-known/ucp`, `/ucp/v1/*`, and `/ucp/mcp` endpoints—a major differentiator over `commerce-starter`. Ensure Next Change 1 (`store_price_lists` and `store_shipping_options`) flows through `ucp.js` automatically so AI shopping agents see the exact same sale prices and shipping rates as human shoppers.
+- **Agentic Commerce (`/ucp`) Alignment**: `pocket-medusa` already includes `.well-known/ucp`, `/ucp/v1/*`, and `/ucp/mcp` endpoints—a major differentiator over `commerce-starter`. Keep `ucp.js` aligned with active `store_price_lists` and `store_shipping_options` so AI shopping agents see the exact same sale prices and shipping rates as human shoppers.
+- **Printable Invoices & Packing Slips**: Add a clean print-CSS `/admin/orders/:id/invoice` and `/order/:id/receipt` view for order receipts and warehouse packing slips.
+- **CSV / JSON Export & Import**: Add one-click CSV export for Orders, Customers, and Products in `/admin` plus bulk CSV product/inventory import.
+- **Customer Wishlist & Back-in-Stock Alerts**: Allow signed-in customers to save favorite products (`store_customers.metadata.wishlist`) and subscribe to restock notifications when `inventory_quantity` transitions from `0` to `> 0`.
+- **PWA Offline & Asset Caching Polish**: Expand `pb_public/sw.js` with stale-while-revalidate caching for product thumbnails and static shell assets.
+- **Storefront Analytics & Conversion Funnel**: Add privacy-safe server-side event tracking (product views, add-to-cart, checkout started, order completed) surfaced in `/admin/overview` alongside GA4 Measurement Protocol support.
 
 ---
 

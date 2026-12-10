@@ -83,7 +83,14 @@ const {
     pbSaveCampaign,
     pbDeleteCampaign,
     pbVerifySuperuser,
+    pbListSuperusers,
+    pbCreateSuperuser,
+    pbDeleteSuperuser,
+    pbUpdateSuperuserPassword,
+    pbRecordAuditLog,
+    pbListAuditLogs,
 } = require("./pb_store.js");
+const { getEnv } = require("./constants.js");
 const {
     listRegions,
     listCollections,
@@ -94,11 +101,22 @@ const ADMIN_COOKIE_NAME = "pm_admin_token";
 const DEFAULT_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 function getAdminSecret(deps = {}) {
-    const env = deps.env || (typeof process !== "undefined" ? process.env : {}) || {};
-    if (env.ADMIN_SESSION_SECRET) return String(env.ADMIN_SESSION_SECRET);
-    if (env.JWT_SECRET) return String(env.JWT_SECRET);
+    const envSecret = deps.env?.ADMIN_SESSION_SECRET || getEnv("ADMIN_SESSION_SECRET", "");
+    if (envSecret) return String(envSecret);
+    const jwtSecret = deps.env?.JWT_SECRET || getEnv("JWT_SECRET", "");
+    if (jwtSecret) return String(jwtSecret);
     if (!globalThis.__PM_ADMIN_DEV_SECRET__) {
-        globalThis.__PM_ADMIN_DEV_SECRET__ = `pm_admin_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        let rand = "";
+        try {
+            if (typeof $security !== "undefined" && typeof $security.randomString === "function") {
+                rand = $security.randomString(24);
+            } else {
+                rand = require("crypto").randomBytes(12).toString("hex");
+            }
+        } catch (_) {
+            rand = Math.random().toString(36).slice(2);
+        }
+        globalThis.__PM_ADMIN_DEV_SECRET__ = `pm_admin_${Date.now()}_${rand}`;
     }
     return globalThis.__PM_ADMIN_DEV_SECRET__;
 }
@@ -208,9 +226,8 @@ function authenticateAdmin(email, password, deps = {}) {
         }
     }
 
-    const env = deps.env || (typeof process !== "undefined" ? process.env : {}) || {};
-    const envEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
-    const envPassword = String(env.ADMIN_PASSWORD || "");
+    const envEmail = String(deps.env?.ADMIN_EMAIL || getEnv("ADMIN_EMAIL", "")).trim().toLowerCase();
+    const envPassword = String(deps.env?.ADMIN_PASSWORD || getEnv("ADMIN_PASSWORD", ""));
     if (envEmail && envPassword && cleanEmail === envEmail && constantTimeEq(cleanPass, envPassword)) {
         const admin = { id: "env_admin", email: envEmail, role: "admin" };
         return {
@@ -470,6 +487,13 @@ function updateAdminOrder(orderId, payload = {}, deps = {}) {
 
     order.updated_at = now;
     pbSaveOrder(app, order);
+    pbRecordAuditLog(app, {
+        actor: payload.actor || "admin",
+        action: `order.${action}`,
+        resource_type: "order",
+        resource_id: order.id,
+        summary: `Order #${order.display_id || order.id} (${action})`,
+    });
     return order;
 }
 
@@ -1351,6 +1375,89 @@ function deleteAdminRefundReason(id, deps = {}) {
     return { deleted: true, id };
 }
 
+function listAdminUsers(deps = {}) {
+    const app = getPbApp(deps);
+    if (!app) return [];
+    return pbListSuperusers(app);
+}
+
+function createAdminUser(payload = {}, deps = {}) {
+    const app = getPbApp(deps);
+    if (!app) throw new Error("PocketBase app is unavailable");
+    const email = String(payload.email || "").trim().toLowerCase();
+    const password = String(payload.password || "");
+    if (!email || !email.includes("@")) throw new Error("Valid email is required");
+    if (password.length < 8) throw new Error("Password must be at least 8 characters");
+    const user = pbCreateSuperuser(app, email, password);
+    pbRecordAuditLog(app, {
+        actor: payload.actor || "admin",
+        action: "admin_user.created",
+        resource_type: "admin_user",
+        resource_id: user.id || email,
+        summary: `Created admin user ${email}`,
+    });
+    return user;
+}
+
+function deleteAdminUser(id, deps = {}) {
+    const app = getPbApp(deps);
+    if (!app) throw new Error("PocketBase app is unavailable");
+    if (!pbDeleteSuperuser(app, id)) throw new Error("Admin user not found");
+    pbRecordAuditLog(app, {
+        actor: "admin",
+        action: "admin_user.deleted",
+        resource_type: "admin_user",
+        resource_id: String(id),
+        summary: `Deleted admin user ${id}`,
+    });
+    return { deleted: true, id };
+}
+
+function changeAdminPassword(adminSession, payload = {}, deps = {}) {
+    const app = getPbApp(deps);
+    if (!app) throw new Error("PocketBase app is unavailable");
+    const email = String(adminSession?.email || "").trim().toLowerCase();
+    if (!email) throw new Error("Admin email is required");
+    const currentPassword = String(payload.current_password || "");
+    const newPassword = String(payload.new_password || "");
+    if (newPassword.length < 8) throw new Error("New password must be at least 8 characters");
+    const verified = pbVerifySuperuser(app, email, currentPassword);
+    if (!verified) throw new Error("Current password is incorrect");
+    pbUpdateSuperuserPassword(app, email, newPassword);
+    pbRecordAuditLog(app, {
+        actor: email,
+        action: "admin_user.password_changed",
+        resource_type: "admin_user",
+        resource_id: email,
+        summary: `Password changed for ${email}`,
+    });
+    return { ok: true };
+}
+
+function listAdminAuditLogs(deps = {}) {
+    const app = getPbApp(deps);
+    if (!app) return [];
+    const logs = pbListAuditLogs(app, 100);
+    if (logs.length > 0) return logs;
+    // Synthesize recent order/return activity if no explicit audit logs exist yet
+    const orders = pbListAllOrders(app).slice(0, 20);
+    const derived = [];
+    orders.forEach((o) => {
+        (o.events || []).forEach((ev) => {
+            derived.push({
+                id: ev.id,
+                actor: "system",
+                action: ev.type || "order.event",
+                resource_type: "order",
+                resource_id: o.id,
+                summary: `Order #${o.display_id || o.id}: ${ev.title || ev.type}`,
+                created: ev.created_at || o.updated_at || o.created_at,
+            });
+        });
+    });
+    return derived.sort((a, b) => String(b.created || "").localeCompare(String(a.created || ""))).slice(0, 50);
+}
+
 module.exports = {
     ADMIN_COOKIE_NAME,
     createAdminSessionToken,
@@ -1435,4 +1542,9 @@ module.exports = {
     listAdminRefundReasons,
     saveAdminRefundReason,
     deleteAdminRefundReason,
+    listAdminUsers,
+    createAdminUser,
+    deleteAdminUser,
+    changeAdminPassword,
+    listAdminAuditLogs,
 };

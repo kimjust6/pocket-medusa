@@ -5,6 +5,8 @@
         logoutCustomer,
         requestVerificationEmail,
         confirmEmailVerification,
+        requestCustomerPasswordReset,
+        resetCustomerPassword,
         transferCart,
         getCustomer,
         updateCustomer,
@@ -59,6 +61,12 @@
                 setCookieHeader(api, 'pending_customer', '', 0, { httpOnly: true })
                 if (session.cartId) transferCart(session.cartId, token)
                 response.json(200, { customer, orders: listCustomerOrders(token) })
+            } else if (action === 'forgot_password') {
+                const result = requestCustomerPasswordReset(body.email)
+                response.json(200, result)
+            } else if (action === 'reset_password') {
+                const result = resetCustomerPassword(body.token, body.password)
+                response.json(200, result)
             } else if (action === 'update_profile') {
                 const customer = updateCustomer(session.customerToken, body)
                 response.json(200, { customer, orders: listCustomerOrders(session.customerToken) })

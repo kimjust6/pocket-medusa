@@ -16,14 +16,21 @@
         response.redirect(`/checkout${qs}`, 303)
     } else {
         try {
-            if (redirectResult) {
+            if (redirectResult || paymentIntent) {
                 const cart = getOrCreateCart(cartId, session.region.id)
                 const paySession = cart.payment_collection?.payment_sessions?.[0]
                 if (paySession) {
-                    updatePaymentSession(cart.id, paySession.id, { redirectResult, status: 'authorized' })
+                    updatePaymentSession(cart.id, paySession.id, {
+                        ...(redirectResult ? { redirectResult } : {}),
+                        ...(paymentIntent ? { payment_intent_id: paymentIntent } : {}),
+                    })
                 }
             }
-            const order = completeCart(cartId, session.customer?.email || null)
+            const order = completeCart(cartId, session.customer?.email || null, {
+                paymentIntentId: paymentIntent || undefined,
+                idempotencyKey: paymentIntent || undefined,
+                redirectResult: redirectResult || undefined,
+            })
             const freshCart = getOrCreateCart(null, session.region.id)
             setCookieHeader(api, 'cart_id', freshCart.id)
             response.redirect(`/order/${order.id}/confirmed`, 303)

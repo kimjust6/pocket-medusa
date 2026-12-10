@@ -26,6 +26,7 @@ function createMockPbApp() {
                 metadata: { return_window_days: 30, free_returns: false, shipping_rate: 10 },
             },
         ],
+        store_audit_logs: [],
         store_collections: [
             { collection_id: "col_basics", title: "Everyday Basics", handle: "everyday-basics" },
         ],
@@ -489,5 +490,32 @@ describe("Medusa Admin Portal & Backend Migration", () => {
         assert.equal(listed.length, 1);
         assert.deepEqual(listed[0].group_ids, ["cg_vip"]);
         assert.deepEqual(listed[0].metadata, { tier: "gold" });
+    });
+
+    it("records audit logs on order updates and manages admin users", () => {
+        const app = createMockPbApp();
+        const firstVariantId = medusa.listProducts({}, { app }).products[0].variants[0].id;
+        const cart = medusa.getOrCreateCart(null, "reg_us", { app });
+        medusa.addLineItem(cart.id, firstVariantId, 1, "reg_us", { app });
+        medusa.updateCartAddresses(cart.id, {
+            email: "audit@pocketstore.example",
+            shipping_address: { first_name: "A", last_name: "B", address_1: "1 St", city: "NY", postal_code: "10001", country_code: "us" },
+        }, { app });
+        const order = medusa.completeCart(cart.id, null, { app });
+
+        const updated = admin.updateAdminOrder(order.id, {
+            action: "update_addresses",
+            email: "updated@pocketstore.example",
+            shipping_address: { first_name: "New", last_name: "Name", address_1: "2 Ave", city: "LA", postal_code: "90001", country_code: "us" },
+        }, { app });
+        assert.equal(updated.email, "updated@pocketstore.example");
+
+        const logs = admin.listAdminAuditLogs({ app });
+        assert.ok(logs.some((l) => l.resource_id === order.id && l.action === "order.update_addresses"));
+
+        const createdUser = admin.createAdminUser({ email: "staff@pocketstore.example", password: "password123" }, { app });
+        assert.equal(createdUser.email, "staff@pocketstore.example");
+        const users = admin.listAdminUsers({ app });
+        assert.ok(users.some((u) => u.email === "staff@pocketstore.example"));
     });
 });

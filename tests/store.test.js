@@ -407,4 +407,145 @@ describe("e-commerce store & medusa helpers", () => {
             });
         }, /Insufficient stock/);
     });
+
+    it("creates Stripe/Adyen payment sessions, enforces idempotency, and processes signed webhooks", () => {
+        const nodeCrypto = require("crypto");
+        const prevStripeSecret = process.env.STRIPE_SECRET_KEY;
+        const prevStripeWh = process.env.STRIPE_WEBHOOK_SECRET;
+        const prevAdyenKey = process.env.ADYEN_API_KEY;
+        const prevAdyenMerchant = process.env.ADYEN_MERCHANT_ACCOUNT;
+        const prevAdyenClient = process.env.ADYEN_CLIENT_KEY;
+
+        try {
+            process.env.STRIPE_SECRET_KEY = "sk_test_mock";
+            process.env.STRIPE_WEBHOOK_SECRET = "whsec_test_mock";
+            process.env.ADYEN_API_KEY = "adyen_api_mock";
+            process.env.ADYEN_MERCHANT_ACCOUNT = "PocketStoreECOM";
+            process.env.ADYEN_CLIENT_KEY = "test_client_key";
+
+            const providers = medusa.listPaymentProviders("reg_us");
+            assert.ok(providers.some((p) => p.id === "pp_adyen_adyen"));
+
+            const cart = medusa.getOrCreateCart(null, "reg_us");
+            medusa.addLineItem(cart.id, "var_1_1", 1, "reg_us");
+            medusa.updateCartAddresses(cart.id, {
+                email: "pay@example.com",
+                shipping_address: { first_name: "Pay", last_name: "Test", address_1: "100 Main St", city: "Austin", postal_code: "78701", country_code: "us" },
+            });
+            medusa.addShippingMethod(cart.id, "so_standard");
+
+            // 1. Stripe PaymentIntent creation
+            const httpCalls = [];
+            const stripeCart = medusa.createPaymentSession(cart.id, "pp_stripe_stripe", {}, {
+                httpSend: (req) => {
+                    httpCalls.push(req);
+                    return {
+                        statusCode: 200,
+                        json: { id: "pi_test_123", client_secret: "pi_test_123_secret_abc", status: "requires_payment_method" },
+                    };
+                },
+            });
+            assert.equal(httpCalls.length, 1);
+            assert.ok(httpCalls[0].url.includes("/v1/payment_intents"));
+            const stripeSess = stripeCart.payment_collection.payment_sessions[0];
+            assert.equal(stripeSess.data.payment_intent_id, "pi_test_123");
+            assert.equal(stripeSess.data.client_secret, "pi_test_123_secret_abc");
+
+            // 2. Incomplete Stripe PaymentIntent should be rejected on completeCart
+            assert.throws(() => {
+                medusa.completeCart(cart.id, null, {
+                    httpSend: () => ({ statusCode: 200, json: { id: "pi_test_123", status: "requires_payment_method" } }),
+                });
+            }, /not completed/);
+
+            // 3. Adyen session creation
+            const adyenCart = medusa.createPaymentSession(cart.id, "pp_adyen_adyen", {}, {
+                httpSend: (req) => {
+                    assert.ok(req.url.includes("/v71/sessions"));
+                    return { statusCode: 200, json: { id: "CS_ADYEN_123", sessionData: "adyen_data_xyz" } };
+                },
+            });
+            assert.equal(adyenCart.payment_collection.payment_sessions[0].data.session_id, "CS_ADYEN_123");
+
+            // 4. Stripe webhook signature verification + idempotent order completion
+            const eventPayload = JSON.stringify({
+                id: "evt_stripe_1",
+                type: "payment_intent.succeeded",
+                data: {
+                    object: {
+                        id: "pi_test_123",
+                        receipt_email: "pay@example.com",
+                        metadata: { cart_id: cart.id },
+                    },
+                },
+            });
+            const invalidWh = medusa.handleStripeWebhook(eventPayload, "t=123,v1=bad");
+            assert.equal(invalidWh.status, 400);
+
+            const ts = Math.floor(Date.now() / 1000);
+            const sig = nodeCrypto.createHmac("sha256", "whsec_test_mock").update(`${ts}.${eventPayload}`).digest("hex");
+            const okWh = medusa.handleStripeWebhook(eventPayload, `t=${ts},v1=${sig}`);
+            assert.equal(okWh.status, 200);
+            assert.equal(okWh.body.received, true);
+            assert.ok(okWh.body.order_id);
+
+            // Duplicate Stripe webhook returns duplicate: true without creating a second order
+            const dupWh = medusa.handleStripeWebhook(eventPayload, `t=${ts},v1=${sig}`);
+            assert.equal(dupWh.status, 200);
+            assert.equal(dupWh.body.duplicate, true);
+
+            // Idempotent completeCart with same paymentIntentId returns the existing order
+            const sameOrder = medusa.completeCart(cart.id, null, {
+                paymentIntentId: "pi_test_123",
+                idempotencyKey: "pi_test_123",
+            });
+            assert.equal(sameOrder.id, okWh.body.order_id);
+
+            // 5. Adyen webhook handling
+            const cart2 = medusa.getOrCreateCart(null, "reg_us");
+            medusa.addLineItem(cart2.id, "var_1_1", 1, "reg_us");
+            medusa.updateCartAddresses(cart2.id, {
+                email: "adyen@example.com",
+                shipping_address: { first_name: "Adyen", last_name: "User", address_1: "200 Oak St", city: "NY", postal_code: "10001", country_code: "us" },
+            });
+            const adyenWh = medusa.handleAdyenWebhook({
+                notificationItems: [
+                    {
+                        NotificationRequestItem: {
+                            eventCode: "AUTHORISATION",
+                            success: "true",
+                            pspReference: "PSP_ADYEN_999",
+                            merchantReference: cart2.id,
+                            additionalData: { shopperEmail: "adyen@example.com" },
+                        },
+                    },
+                ],
+            });
+            assert.equal(adyenWh.status, 200);
+            assert.equal(adyenWh.body.notificationResponse, "[accepted]");
+            assert.equal(adyenWh.body.order_ids.length, 1);
+        } finally {
+            if (prevStripeSecret === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = prevStripeSecret;
+            if (prevStripeWh === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevStripeWh;
+            if (prevAdyenKey === undefined) delete process.env.ADYEN_API_KEY; else process.env.ADYEN_API_KEY = prevAdyenKey;
+            if (prevAdyenMerchant === undefined) delete process.env.ADYEN_MERCHANT_ACCOUNT; else process.env.ADYEN_MERCHANT_ACCOUNT = prevAdyenMerchant;
+            if (prevAdyenClient === undefined) delete process.env.ADYEN_CLIENT_KEY; else process.env.ADYEN_CLIENT_KEY = prevAdyenClient;
+        }
+    });
+
+    it("supports forgot password and reset password flow", () => {
+        const email = `reset_${Date.now()}@pocketstore.example`;
+        medusa.registerCustomer({ email, password: "oldpassword1", first_name: "Reset" });
+        const req = medusa.requestCustomerPasswordReset(email);
+        assert.equal(req.ok, true);
+        assert.ok(req.reset_token);
+
+        const res = medusa.resetCustomerPassword(req.reset_token, "newpassword2");
+        assert.equal(res.ok, true);
+        assert.equal(res.email, email);
+
+        assert.throws(() => medusa.loginCustomer({ email, password: "oldpassword1" }), /Invalid email or password/);
+        const login = medusa.loginCustomer({ email, password: "newpassword2" });
+        assert.equal(login.customer.email, email);
+    });
 });

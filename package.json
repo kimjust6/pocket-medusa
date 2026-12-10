@@ -9,7 +9,7 @@
     "css": "tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify --watch",
     "js": "node scripts/build-js.mjs",
     "build": "tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify && node scripts/build-js.mjs",
-    "push2": "npm run build && node scripts/patch-phio.mjs && npx phio deploy my-blog -e pb_data \"pb_data/**/*\" \"pb_migrations/*.db*\" package.json bun.lock bun.lockb patches \"patches/**/*\" \"tests/**/*\"",
+    "seed:demo": "node scripts/seed-demo-products.mjs",
     "push": "npm run build && node scripts/patch-phio.mjs && node scripts/deploy.mjs medusa",
     "login": "npx phio login",
     "update": "pocketbase update",
@@ -27,13 +27,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/kimjust6/pocket-blog/"
+    "url": "https://github.com/kimjust6/pocket-medusa/"
   },
   "keywords": [
+    "pocketbase",
     "pocketpages",
-    "blog",
+    "medusa",
+    "ecommerce",
     "daisyui",
-    "justin kim"
+    "vue3"
   ],
   "devDependencies": {
     "@esbuild/linux-x64": "^0.28.1",

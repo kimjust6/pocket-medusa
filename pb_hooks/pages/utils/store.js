@@ -1,4 +1,5 @@
 const {
+    getEnv,
     SITE_NAME,
     SITE_DESCRIPTION,
     SITE_NAVIGATION,
@@ -279,6 +280,9 @@ function buildStoreLayoutContext(data) {
         regions: initial.regions || listRegions(),
         locales: initial.locales || listLocales(),
         paymentProviders: listPaymentProviders(initial.region?.id),
+        stripePublishableKey: getEnv("STRIPE_PUBLISHABLE_KEY"),
+        adyenClientKey: getEnv("ADYEN_CLIENT_KEY") || getEnv("NEXT_PUBLIC_ADYEN_CLIENT_KEY"),
+        adyenEnvironment: getEnv("ADYEN_ENVIRONMENT", "test"),
         categories: listCategories(),
         collections: listCollections(),
     };

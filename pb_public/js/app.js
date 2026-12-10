@@ -909,6 +909,149 @@
                 const acceptedTerms = ref(true);
                 const submitting = ref(false);
                 const error = ref(route.query.error ? String(route.query.error) : '');
+                const stripeReady = ref(false);
+                const adyenReady = ref(false);
+                let stripeInstance = null;
+                let stripeElements = null;
+                let adyenDropinInstance = null;
+
+                function loadExternalScript(id, src) {
+                    if (typeof document === 'undefined') return Promise.reject(new Error('No document'));
+                    const existing = document.getElementById(id);
+                    if (existing && existing.dataset.loaded === '1') return Promise.resolve();
+                    if (existing) {
+                        return new Promise((resolve, reject) => {
+                            existing.addEventListener('load', resolve, { once: true });
+                            existing.addEventListener('error', () => reject(new Error('Failed to load ' + src)), { once: true });
+                        });
+                    }
+                    return new Promise((resolve, reject) => {
+                        const s = document.createElement('script');
+                        s.id = id;
+                        s.src = src;
+                        s.async = true;
+                        s.onload = () => { s.dataset.loaded = '1'; resolve(); };
+                        s.onerror = () => reject(new Error('Failed to load ' + src));
+                        document.head.appendChild(s);
+                    });
+                }
+
+                function loadExternalCss(id, href) {
+                    if (typeof document === 'undefined' || document.getElementById(id)) return;
+                    const l = document.createElement('link');
+                    l.id = id;
+                    l.rel = 'stylesheet';
+                    l.href = href;
+                    document.head.appendChild(l);
+                }
+
+                const activePaymentSession = computed(() => {
+                    return storeState.cart.value?.payment_collection?.payment_sessions?.[0] || null;
+                });
+
+                const isLiveStripe = computed(() => {
+                    return (
+                        selectedPayment.value === 'pp_stripe_stripe' &&
+                        Boolean(appConfig.stripePublishableKey) &&
+                        Boolean(activePaymentSession.value?.data?.client_secret) &&
+                        Number(storeState.cart.value?.total || 0) > 0
+                    );
+                });
+
+                const isLiveAdyen = computed(() => {
+                    return (
+                        selectedPayment.value === 'pp_adyen_adyen' &&
+                        Boolean(appConfig.adyenClientKey) &&
+                        Boolean(activePaymentSession.value?.data?.session_id) &&
+                        Boolean(activePaymentSession.value?.data?.session_data) &&
+                        Number(storeState.cart.value?.total || 0) > 0
+                    );
+                });
+
+                async function mountStripeElement() {
+                    if (!isLiveStripe.value) return;
+                    try {
+                        await loadExternalScript('stripe-js-sdk', 'https://js.stripe.com/v3/');
+                        await nextTick();
+                        const mountEl = document.getElementById('stripe-payment-element');
+                        if (!mountEl || typeof window.Stripe !== 'function') return;
+                        mountEl.innerHTML = '';
+                        stripeInstance = window.Stripe(appConfig.stripePublishableKey);
+                        stripeElements = stripeInstance.elements({
+                            clientSecret: activePaymentSession.value.data.client_secret,
+                        });
+                        const paymentEl = stripeElements.create('payment');
+                        paymentEl.mount('#stripe-payment-element');
+                        stripeReady.value = true;
+                    } catch (err) {
+                        error.value = err?.message || 'Could not load Stripe payment form';
+                    }
+                }
+
+                async function mountAdyenDropin() {
+                    if (!isLiveAdyen.value) return;
+                    try {
+                        const env = String(appConfig.adyenEnvironment || 'test').toLowerCase() === 'live' ? 'live' : 'test';
+                        const base = env === 'live'
+                            ? 'https://checkoutshopper-live.adyen.com/checkoutshopper/sdk/5.65.0'
+                            : 'https://checkoutshopper-test.adyen.com/checkoutshopper/sdk/5.65.0';
+                        loadExternalCss('adyen-sdk-css', `${base}/adyen.css`);
+                        await loadExternalScript('adyen-sdk-js', `${base}/adyen.js`);
+                        await nextTick();
+                        const mountEl = document.getElementById('adyen-dropin-container');
+                        if (!mountEl || typeof window.AdyenCheckout !== 'function') return;
+                        mountEl.innerHTML = '';
+                        const checkout = await window.AdyenCheckout({
+                            environment: env,
+                            clientKey: appConfig.adyenClientKey,
+                            session: {
+                                id: activePaymentSession.value.data.session_id,
+                                sessionData: activePaymentSession.value.data.session_data,
+                            },
+                            onPaymentCompleted: async (result) => {
+                                const code = String(result?.resultCode || '');
+                                if (code === 'Authorised' || code === 'Received' || code === 'Pending') {
+                                    submitting.value = true;
+                                    try {
+                                        const piId = activePaymentSession.value.data.session_id;
+                                        const res = await storeClient.checkoutAction('complete', {
+                                            idempotency_key: piId,
+                                            payment_intent_id: piId,
+                                        });
+                                        if (res.cart) storeState.syncFromPayload({ cart: res.cart });
+                                        if (res.order) {
+                                            storeState.showToast('Order placed!');
+                                            router.push(`/order/${res.order.id}/confirmed`);
+                                        }
+                                    } catch (e) {
+                                        error.value = e?.message || 'Failed to finalize order';
+                                    } finally {
+                                        submitting.value = false;
+                                    }
+                                } else {
+                                    error.value = 'Payment was not authorized (' + code + ')';
+                                }
+                            },
+                            onError: (err) => {
+                                error.value = err?.message || 'Adyen payment error';
+                            },
+                        });
+                        adyenDropinInstance = checkout.create('dropin').mount('#adyen-dropin-container');
+                        adyenReady.value = true;
+                    } catch (err) {
+                        error.value = err?.message || 'Could not load Adyen payment form';
+                    }
+                }
+
+                watch(
+                    () => [step.value, activePaymentSession.value?.id, activePaymentSession.value?.data?.client_secret],
+                    () => {
+                        if (step.value === 4) {
+                            if (isLiveStripe.value) mountStripeElement();
+                            if (isLiveAdyen.value) mountAdyenDropin();
+                        }
+                    }
+                );
 
                 const regionCountries = computed(() => {
                     const c = storeState.region.value?.countries;
@@ -1029,7 +1172,35 @@
                         if (!storeState.cart.value?.payment_collection) {
                             await storeClient.checkoutAction('payment_session', { provider_id: selectedPayment.value });
                         }
-                        const res = await storeClient.checkoutAction('complete', {});
+                        let idempotencyKey = '';
+                        let paymentIntentId = '';
+
+                        if (isLiveStripe.value && stripeInstance && stripeElements) {
+                            const returnUrl = window.location.origin + '/api/payment-return?cart_id=' + encodeURIComponent(storeState.cart.value.id);
+                            const stripeRes = await stripeInstance.confirmPayment({
+                                elements: stripeElements,
+                                confirmParams: { return_url: returnUrl },
+                                redirect: 'if_required',
+                            });
+                            if (stripeRes.error) {
+                                error.value = stripeRes.error.message || 'Stripe payment failed';
+                                return;
+                            }
+                            if (stripeRes.paymentIntent) {
+                                paymentIntentId = stripeRes.paymentIntent.id;
+                                idempotencyKey = stripeRes.paymentIntent.id;
+                            }
+                        } else if (isLiveAdyen.value && adyenDropinInstance) {
+                            adyenDropinInstance.submit();
+                            return;
+                        } else {
+                            idempotencyKey = storeState.cart.value?.id ? `idem_${storeState.cart.value.id}` : '';
+                        }
+
+                        const res = await storeClient.checkoutAction('complete', {
+                            idempotency_key: idempotencyKey,
+                            payment_intent_id: paymentIntentId,
+                        });
                         if (res.cart) storeState.syncFromPayload({ cart: res.cart });
                         if (res.order) {
                             storeState.showToast('Order placed!');
@@ -1055,6 +1226,10 @@
                     paymentProviders,
                     selectedShipping,
                     selectedPayment,
+                    isLiveStripe,
+                    isLiveAdyen,
+                    stripeReady,
+                    adyenReady,
                     submitting,
                     error,
                     fillSavedAddress,
@@ -1202,6 +1377,8 @@
                                     4. Review &amp; Place Order
                                 </h2>
                                 <div v-if="step === 4" class="space-y-4">
+                                    <div v-if="isLiveStripe" id="stripe-payment-element" class="p-3 rounded-xl border border-base-content/15 bg-base-100"></div>
+                                    <div v-if="isLiveAdyen" id="adyen-dropin-container" class="p-3 rounded-xl border border-base-content/15 bg-base-100"></div>
                                     <p class="text-xs opacity-75">
                                         By clicking Place Order, you agree to our <router-link to="/terms" class="link">Terms of Service</router-link> and <router-link to="/privacy" class="link">Privacy Policy</router-link>.
                                     </p>
@@ -1209,7 +1386,7 @@
                                         <input type="checkbox" v-model="acceptedTerms" class="checkbox checkbox-xs checkbox-primary" />
                                         <span class="label-text text-xs">I confirm my order details are correct</span>
                                     </label>
-                                    <button type="button" class="btn btn-primary w-full" :disabled="submitting || !acceptedTerms" @click="placeOrder">
+                                    <button v-if="!isLiveAdyen" type="button" class="btn btn-primary w-full" :disabled="submitting || !acceptedTerms" @click="placeOrder">
                                         <span v-if="submitting" class="loading loading-spinner loading-sm"></span>
                                         <span v-else>Place Order ({{ store.cart.value.formatted_total }})</span>
                                     </button>
@@ -1608,6 +1785,9 @@
                             <button type="submit" class="btn btn-primary btn-sm w-full">{{ authMode === 'login' ? 'Sign In' : 'Create Account' }}</button>
                         </form>
                         <p class="text-xs opacity-65">Demo account prefilled: demo@pocketstore.example / password123</p>
+                        <div v-if="authMode === 'login'" class="text-right">
+                            <router-link to="/account/forgot-password" class="link link-hover text-xs opacity-75">Forgot password?</router-link>
+                        </div>
                     </div>
 
                     <div v-else class="space-y-6">
@@ -1865,6 +2045,105 @@
             `,
         };
 
+        const ForgotPasswordView = {
+            name: 'ForgotPasswordView',
+            setup() {
+                const email = ref('');
+                const sent = ref(false);
+                const resetUrl = ref('');
+                const errorMsg = ref('');
+                const submitting = ref(false);
+
+                async function submit() {
+                    errorMsg.value = '';
+                    submitting.value = true;
+                    try {
+                        const res = await storeClient.accountAction('forgot_password', { email: email.value });
+                        sent.value = true;
+                        resetUrl.value = res.reset_url || '';
+                    } catch (err) {
+                        errorMsg.value = err?.message || 'Failed to request password reset';
+                    } finally {
+                        submitting.value = false;
+                    }
+                }
+                return { email, sent, resetUrl, errorMsg, submitting, submit };
+            },
+            template: `
+                <section class="max-w-md mx-auto px-4 py-12 not-prose">
+                    <div class="glass-card p-6 md:p-8 rounded-2xl border border-base-content/10 space-y-4">
+                        <h1 class="text-2xl font-bold">Forgot Password</h1>
+                        <p class="text-sm opacity-75">Enter your email address and we will send you a link to reset your password.</p>
+                        <div v-if="errorMsg" class="alert alert-error text-xs">{{ errorMsg }}</div>
+                        <div v-if="sent" class="alert alert-success text-xs flex flex-col items-start gap-1">
+                            <span>If an account exists for that email, a reset link has been generated.</span>
+                            <router-link v-if="resetUrl" :to="resetUrl" class="link font-mono underline">Reset Password Now</router-link>
+                        </div>
+                        <form v-else @submit.prevent="submit" class="space-y-3">
+                            <input v-model="email" type="email" required placeholder="you@example.com" class="input input-bordered input-sm w-full" />
+                            <button type="submit" class="btn btn-primary btn-sm w-full" :disabled="submitting">Send Reset Link</button>
+                        </form>
+                        <div class="text-center">
+                            <router-link to="/account" class="link link-hover text-xs opacity-75">Back to Sign In</router-link>
+                        </div>
+                    </div>
+                </section>
+            `,
+        };
+
+        const ResetPasswordView = {
+            name: 'ResetPasswordView',
+            setup() {
+                const route = useRoute();
+                const token = ref(String(route.query.token || '').trim());
+                const password = ref('');
+                const confirmPassword = ref('');
+                const done = ref(false);
+                const errorMsg = ref('');
+                const submitting = ref(false);
+
+                async function submit() {
+                    errorMsg.value = '';
+                    if (password.value.length < 6) {
+                        errorMsg.value = 'Password must be at least 6 characters.';
+                        return;
+                    }
+                    if (password.value !== confirmPassword.value) {
+                        errorMsg.value = 'Passwords do not match.';
+                        return;
+                    }
+                    submitting.value = true;
+                    try {
+                        await storeClient.accountAction('reset_password', { token: token.value, password: password.value });
+                        done.value = true;
+                    } catch (err) {
+                        errorMsg.value = err?.message || 'Reset failed or token expired.';
+                    } finally {
+                        submitting.value = false;
+                    }
+                }
+                return { token, password, confirmPassword, done, errorMsg, submitting, submit };
+            },
+            template: `
+                <section class="max-w-md mx-auto px-4 py-12 not-prose">
+                    <div class="glass-card p-6 md:p-8 rounded-2xl border border-base-content/10 space-y-4">
+                        <h1 class="text-2xl font-bold">Reset Password</h1>
+                        <div v-if="errorMsg" class="alert alert-error text-xs">{{ errorMsg }}</div>
+                        <div v-if="done" class="space-y-3">
+                            <div class="alert alert-success text-xs">Your password has been updated.</div>
+                            <router-link to="/account" class="btn btn-primary btn-sm w-full no-underline">Sign In</router-link>
+                        </div>
+                        <form v-else @submit.prevent="submit" class="space-y-3">
+                            <input v-model="token" type="text" required placeholder="Reset Token" class="input input-bordered input-sm w-full font-mono" />
+                            <input v-model="password" type="password" required placeholder="New Password (min 6 chars)" class="input input-bordered input-sm w-full" />
+                            <input v-model="confirmPassword" type="password" required placeholder="Confirm New Password" class="input input-bordered input-sm w-full" />
+                            <button type="submit" class="btn btn-primary btn-sm w-full" :disabled="submitting">Update Password</button>
+                        </form>
+                    </div>
+                </section>
+            `,
+        };
+
         const routes = [
             { path: '/', name: 'home', component: HomeView },
             { path: '/store', name: 'store', component: CatalogView, props: { mode: 'store' } },
@@ -1883,6 +2162,8 @@
             { path: '/account/addresses', name: 'account-addresses', component: AccountView, props: { initialTab: 'addresses' } },
             { path: '/account/orders', name: 'account-orders', component: AccountView, props: { initialTab: 'orders' } },
             { path: '/account/orders/details/:id', name: 'account-order-detail', component: AccountOrderDetailView },
+            { path: '/account/forgot-password', name: 'account-forgot-password', component: ForgotPasswordView },
+            { path: '/account/reset-password', name: 'account-reset-password', component: ResetPasswordView },
             { path: '/verify-account', name: 'verify-account', component: VerifyAccountView },
             { path: '/shipping', name: 'shipping', component: StaticPageView, props: { pageKey: 'shipping' } },
             { path: '/returns', name: 'returns', component: StaticPageView, props: { pageKey: 'returns' } },

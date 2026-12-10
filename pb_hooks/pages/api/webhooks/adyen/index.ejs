@@ -1,0 +1,30 @@
+<script server>
+    const { handleAdyenWebhook } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { verifyConfiguredSecret } = require(`${__hooks}/pages/utils/http.js`)
+
+    response.header('Cache-Control', 'no-store')
+    const method = String(request?.method || 'GET').toUpperCase()
+    if (method !== 'POST') {
+        response.json(405, { error: 'Method not allowed' })
+        return
+    }
+
+    const authCheck = verifyConfiguredSecret(
+        api?.event || api,
+        'ADYEN_WEBHOOK_SECRET',
+        '',
+        ['X-Adyen-Webhook-Secret', 'X-Webhook-Secret']
+    )
+    if (!authCheck.configured || !authCheck.authorized) {
+        response.json(401, { error: authCheck.configured ? 'Unauthorized Adyen webhook' : 'Adyen webhook secret not configured' })
+        return
+    }
+
+    let body = {}
+    try {
+        body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+    } catch (_) {}
+
+    const result = handleAdyenWebhook(body)
+    response.json(result.status, result.body)
+</script>

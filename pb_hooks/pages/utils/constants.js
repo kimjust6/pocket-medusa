@@ -1,4 +1,31 @@
-const SITE_NAME = (typeof process !== "undefined" && process?.env?.SITE_NAME) || "Pocket Store";
+/**
+ * Read an environment variable safely in both PocketBase Goja ($os.getenv) and Node.js (process.env).
+ * @param {string} key
+ * @param {string} [fallback=""]
+ * @returns {string}
+ */
+function getEnv(key, fallback = "") {
+    if (!key) return fallback;
+    try {
+        if (typeof $os !== "undefined" && typeof $os.getenv === "function") {
+            const val = $os.getenv(key);
+            if (val !== undefined && val !== null && String(val).trim() !== "") {
+                return String(val).trim();
+            }
+        }
+    } catch (_) {}
+    try {
+        if (typeof process !== "undefined" && process?.env?.[key] !== undefined) {
+            const val = process.env[key];
+            if (val !== undefined && val !== null && String(val).trim() !== "") {
+                return String(val).trim();
+            }
+        }
+    } catch (_) {}
+    return fallback;
+}
+
+const SITE_NAME = getEnv("SITE_NAME", "Pocket Store");
 const SITE_DESCRIPTION = "Modern essentials, apparel, and everyday gear powered by PocketPages, Vue.js, and Medusa.";
 const DEFAULT_BASE_URL = "http://localhost:8090";
 
@@ -9,9 +36,9 @@ const SITE_NAVIGATION = [
     { title: "Account", url: "/account" },
 ];
 
-const DEFAULT_REGION_CODE = (typeof process !== "undefined" && process?.env?.DEFAULT_REGION) || "us";
-const DEFAULT_LOCALE = (typeof process !== "undefined" && process?.env?.DEFAULT_LOCALE) || "en-US";
-const FREE_SHIPPING_THRESHOLD = Number((typeof process !== "undefined" && process?.env?.FREE_SHIPPING_THRESHOLD) || 100);
+const DEFAULT_REGION_CODE = getEnv("DEFAULT_REGION", "us");
+const DEFAULT_LOCALE = getEnv("DEFAULT_LOCALE", "en-US");
+const FREE_SHIPPING_THRESHOLD = Number(getEnv("FREE_SHIPPING_THRESHOLD", "100")) || 100;
 const MAX_LINE_ITEM_QUANTITY = 100;
 
 const DEFAULT_REGION_STORE_POLICIES = {
@@ -171,6 +198,7 @@ const STATIC_PAGES = {
 };
 
 module.exports = {
+    getEnv,
     SITE_NAME,
     SITE_DESCRIPTION,
     DEFAULT_BASE_URL,

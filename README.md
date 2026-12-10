@@ -20,4 +20,5 @@ Sign in to `/admin` using your PocketBase superuser account (or set `ADMIN_EMAIL
 - `npm run dev` — Build JS bundles and run Tailwind CSS watcher + PocketBase dev server
 - `npm run build` — Build minified CSS and pre-compiled Vue JS bundles (`app.bundle.min.js`, `admin.bundle.min.js`)
 - `npm run check` — Syntax-check all backend hooks, utils, and frontend scripts
-- `npm test` — Run unit and integration tests (`node --test tests/*.test.js`)
+- `npm test` — Run unit, admin, and live PocketBase E2E tests (`node --test tests/*.test.js`)
+- `npm run seed:demo` — Seed 50 deterministic demo products into a running instance (`scripts/seed-demo-products.mjs`)

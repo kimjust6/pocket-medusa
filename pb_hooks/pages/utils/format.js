@@ -1,12 +1,7 @@
-const { DEFAULT_BASE_URL } = require("./constants.js");
+const { DEFAULT_BASE_URL, getEnv } = require("./constants.js");
 
 function getBaseUrl() {
-    let raw = "";
-    try {
-        if (typeof process !== "undefined" && process?.env?.BASE_URL) {
-            raw = process.env.BASE_URL;
-        }
-    } catch (_) {}
+    let raw = getEnv("BASE_URL", "");
     if (!raw && typeof $app !== "undefined" && $app?.settings) {
         try {
             raw = $app.settings()?.meta?.appUrl || "";

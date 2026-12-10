@@ -1,0 +1,36 @@
+<script server>
+    const {
+        requireAdmin,
+        listAdminUsers,
+        createAdminUser,
+        deleteAdminUser,
+        changeAdminPassword,
+    } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    try {
+        const session = requireAdmin(api)
+        if (method === 'GET') {
+            response.json(200, { users: listAdminUsers() })
+        } else if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            if (body?.action === 'change_password') {
+                response.json(200, changeAdminPassword(session, body))
+            } else {
+                const user = createAdminUser({ ...body, actor: session?.email || 'admin' })
+                response.json(200, { user })
+            }
+        } else if (method === 'DELETE') {
+            const query = request?.url?.query || {}
+            const body = typeof request?.body === 'function' ? request.body() : request?.body || {}
+            const id = (typeof query.get === 'function' ? query.get('id') : query.id) || body?.id
+            response.json(200, deleteAdminUser(id))
+        } else {
+            response.json(405, { error: 'Method not allowed' })
+        }
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Admin users request failed' })
+    }
+</script>

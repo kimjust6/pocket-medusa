@@ -122,6 +122,11 @@
             const editingApiKey = ref(null);
             const editingReason = ref(null);
             const editingTaxonomy = ref(null);
+            const editingOrderAddress = ref(null);
+            const adminUsers = ref([]);
+            const newAdminUser = reactive({ email: '', password: '' });
+            const auditLogs = ref([]);
+            const profilePassword = reactive({ current_password: '', new_password: '', confirm_password: '' });
 
             const navGroups = [
                 {
@@ -164,6 +169,9 @@
                     items: [
                         { id: 'regions', label: 'Regions & Policies', icon: '🌍' },
                         { id: 'settings', label: 'Store Settings', icon: '⚙️' },
+                        { id: 'settings-users', label: 'Users', icon: '🛡️' },
+                        { id: 'settings-workflows', label: 'Audit & Workflows', icon: '📜' },
+                        { id: 'settings-profile', label: 'Profile', icon: '👤' },
                     ],
                 },
             ];
@@ -193,6 +201,9 @@
                     let path = '/admin';
                     if (tab === 'order-detail' && subId) path = '/admin/orders/' + subId;
                     else if (tab === 'product-detail' && subId) path = '/admin/products/' + subId;
+                    else if (tab === 'settings-users') path = '/admin/settings/users';
+                    else if (tab === 'settings-workflows') path = '/admin/settings/workflows';
+                    else if (tab === 'settings-profile') path = '/admin/settings/profile';
                     else if (tab && tab !== 'overview') path = '/admin/' + tab;
                     if (window.location.pathname !== path) {
                         window.history.pushState({ tab, subId }, '', path);
@@ -206,6 +217,9 @@
                 const parts = p.split('/').filter(Boolean);
                 if (parts[0] === 'orders' && parts[1]) return { tab: 'order-detail', subId: parts[1] };
                 if (parts[0] === 'products' && parts[1]) return { tab: 'product-detail', subId: parts[1] };
+                if (parts[0] === 'settings' && parts[1] === 'users') return { tab: 'settings-users', subId: '' };
+                if (parts[0] === 'settings' && parts[1] === 'workflows') return { tab: 'settings-workflows', subId: '' };
+                if (parts[0] === 'settings' && parts[1] === 'profile') return { tab: 'settings-profile', subId: '' };
                 return { tab: parts[0] || 'overview', subId: parts[1] || '' };
             }
 
@@ -366,6 +380,12 @@
                         regions.value = res.regions || [];
                     } else if (tab === 'settings') {
                         settingsData.value = await adminApi('/api/admin/settings');
+                    } else if (tab === 'settings-users') {
+                        const res = await adminApi('/api/admin/users');
+                        adminUsers.value = res.users || [];
+                    } else if (tab === 'settings-workflows') {
+                        const res = await adminApi('/api/admin/audit-logs');
+                        auditLogs.value = res.audit_logs || [];
                     }
                 } catch (err) {
                     showToast(err.message || 'Failed to load data', 'error');
@@ -377,6 +397,93 @@
             // --- Order Detail & Actions ---
             function openOrderDetail(order) {
                 switchTab('order-detail', order.id);
+            }
+
+            function openOrderAddressModal() {
+                if (!selectedOrder.value) return;
+                const sa = selectedOrder.value.shipping_address || {};
+                editingOrderAddress.value = {
+                    email: selectedOrder.value.email || '',
+                    first_name: sa.first_name || '',
+                    last_name: sa.last_name || '',
+                    address_1: sa.address_1 || '',
+                    city: sa.city || '',
+                    postal_code: sa.postal_code || '',
+                    country_code: sa.country_code || 'us',
+                };
+            }
+
+            async function saveOrderAddress() {
+                if (!editingOrderAddress.value) return;
+                await runOrderAction('update_addresses', {
+                    email: editingOrderAddress.value.email,
+                    shipping_address: {
+                        first_name: editingOrderAddress.value.first_name,
+                        last_name: editingOrderAddress.value.last_name,
+                        address_1: editingOrderAddress.value.address_1,
+                        city: editingOrderAddress.value.city,
+                        postal_code: editingOrderAddress.value.postal_code,
+                        country_code: editingOrderAddress.value.country_code,
+                    },
+                });
+                editingOrderAddress.value = null;
+            }
+
+            async function createNewAdminUser() {
+                if (!newAdminUser.email || !newAdminUser.password) return;
+                busy.value = true;
+                try {
+                    await adminApi('/api/admin/users', { method: 'POST', body: { email: newAdminUser.email, password: newAdminUser.password } });
+                    newAdminUser.email = '';
+                    newAdminUser.password = '';
+                    await loadTabData('settings-users');
+                    showToast('Admin user created');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                } finally {
+                    busy.value = false;
+                }
+            }
+
+            async function removeAdminUser(u) {
+                if (!confirm('Delete admin user "' + u.email + '"?')) return;
+                busy.value = true;
+                try {
+                    await adminApi('/api/admin/users?id=' + encodeURIComponent(u.id), { method: 'DELETE' });
+                    await loadTabData('settings-users');
+                    showToast('Admin user deleted');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                } finally {
+                    busy.value = false;
+                }
+            }
+
+            async function submitProfilePasswordChange() {
+                if (!profilePassword.current_password || !profilePassword.new_password) return;
+                if (profilePassword.new_password !== profilePassword.confirm_password) {
+                    showToast('New passwords do not match', 'error');
+                    return;
+                }
+                busy.value = true;
+                try {
+                    await adminApi('/api/admin/users', {
+                        method: 'POST',
+                        body: {
+                            action: 'change_password',
+                            current_password: profilePassword.current_password,
+                            new_password: profilePassword.new_password,
+                        },
+                    });
+                    profilePassword.current_password = '';
+                    profilePassword.new_password = '';
+                    profilePassword.confirm_password = '';
+                    showToast('Password updated');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                } finally {
+                    busy.value = false;
+                }
             }
 
             async function runOrderAction(action, extra = {}) {
@@ -527,6 +634,7 @@
                         subtitle: '',
                         description: '',
                         thumbnail: '',
+                        images: [],
                         collection_id: '',
                         tags_csv: '',
                         category_ids: [],
@@ -561,6 +669,83 @@
                     inventory_quantity: 10,
                 }));
                 showToast('Generated ' + combos.length + ' variants');
+            }
+
+            const newImageUrl = ref('');
+            const uploadingMedia = ref(false);
+
+            async function uploadProductImages(evtOrFiles) {
+                if (!editingProduct.value) return;
+                const files = evtOrFiles?.target?.files || evtOrFiles?.dataTransfer?.files || evtOrFiles;
+                if (!files || !files.length) return;
+                if (!editingProduct.value.id) {
+                    if (!editingProduct.value.title) {
+                        showToast('Enter a product title and save before uploading images', 'error');
+                        return;
+                    }
+                    await saveProduct();
+                    if (!editingProduct.value?.id) return;
+                }
+                uploadingMedia.value = true;
+                try {
+                    const fd = new FormData();
+                    fd.append('product_id', editingProduct.value.id);
+                    for (let i = 0; i < files.length; i++) {
+                        fd.append('file', files[i]);
+                    }
+                    const res = await fetch('/api/admin/uploads?product_id=' + encodeURIComponent(editingProduct.value.id), {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        body: fd,
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.error || 'Upload failed');
+                    editingProduct.value.images = Array.isArray(data.images) ? data.images : editingProduct.value.images || [];
+                    if (!editingProduct.value.thumbnail && data.thumbnail) {
+                        editingProduct.value.thumbnail = data.thumbnail;
+                    }
+                    showToast('Uploaded ' + (data.urls?.length || 1) + ' image(s)');
+                } catch (err) {
+                    showToast(err.message || 'Upload failed', 'error');
+                } finally {
+                    uploadingMedia.value = false;
+                    if (evtOrFiles?.target) evtOrFiles.target.value = '';
+                }
+            }
+
+            function addProductImageUrl() {
+                if (!editingProduct.value) return;
+                const url = String(newImageUrl.value || '').trim();
+                if (!url) return;
+                if (!Array.isArray(editingProduct.value.images)) editingProduct.value.images = [];
+                editingProduct.value.images.push({ id: 'img_' + Date.now(), url });
+                if (!editingProduct.value.thumbnail) editingProduct.value.thumbnail = url;
+                newImageUrl.value = '';
+            }
+
+            function setProductThumbnail(url) {
+                if (!editingProduct.value || !url) return;
+                editingProduct.value.thumbnail = url;
+            }
+
+            function moveProductImage(idx, dir) {
+                const imgs = editingProduct.value?.images;
+                if (!Array.isArray(imgs)) return;
+                const target = idx + dir;
+                if (target < 0 || target >= imgs.length) return;
+                const item = imgs.splice(idx, 1)[0];
+                imgs.splice(target, 0, item);
+            }
+
+            function removeProductImage(idx) {
+                const imgs = editingProduct.value?.images;
+                if (!Array.isArray(imgs)) return;
+                const removed = imgs.splice(idx, 1)[0];
+                const removedUrl = typeof removed === 'string' ? removed : removed?.url;
+                if (editingProduct.value.thumbnail === removedUrl) {
+                    const first = imgs[0];
+                    editingProduct.value.thumbnail = (typeof first === 'string' ? first : first?.url) || '';
+                }
             }
 
             async function saveProduct() {
@@ -644,10 +829,53 @@
             }
 
             // --- Price Lists ---
+            const allProductVariants = computed(() => {
+                const list = [];
+                (products.value || []).forEach((p) => {
+                    (p.variants || []).forEach((v) => {
+                        list.push({
+                            id: v.id,
+                            label: (p.title || p.id) + ' — ' + (v.title || v.sku || v.id),
+                            base_price_usd: v.base_price_usd,
+                        });
+                    });
+                });
+                return list;
+            });
+
             function openPriceListModal(pl = null) {
-                editingPriceList.value = pl
+                const base = pl
                     ? JSON.parse(JSON.stringify(pl))
                     : { id: '', title: '', description: '', type: 'sale', status: 'draft', starts_at: '', ends_at: '', customer_group_ids: [], prices: [] };
+                if (!Array.isArray(base.customer_group_ids)) base.customer_group_ids = [];
+                if (!Array.isArray(base.prices)) base.prices = [];
+                editingPriceList.value = base;
+            }
+
+            function addPriceListRow() {
+                if (!editingPriceList.value) return;
+                if (!Array.isArray(editingPriceList.value.prices)) editingPriceList.value.prices = [];
+                const firstVar = allProductVariants.value[0];
+                editingPriceList.value.prices.push({
+                    variant_id: firstVar?.id || '',
+                    currency_code: 'usd',
+                    amount: firstVar?.base_price_usd ? Number((firstVar.base_price_usd * 0.85).toFixed(2)) : 19.99,
+                });
+            }
+
+            function removePriceListRow(idx) {
+                if (!editingPriceList.value || !Array.isArray(editingPriceList.value.prices)) return;
+                editingPriceList.value.prices.splice(idx, 1);
+            }
+
+            function togglePriceListGroup(groupId) {
+                if (!editingPriceList.value) return;
+                if (!Array.isArray(editingPriceList.value.customer_group_ids)) {
+                    editingPriceList.value.customer_group_ids = [];
+                }
+                const idx = editingPriceList.value.customer_group_ids.indexOf(groupId);
+                if (idx >= 0) editingPriceList.value.customer_group_ids.splice(idx, 1);
+                else editingPriceList.value.customer_group_ids.push(groupId);
             }
             async function savePriceList() {
                 busy.value = true;
@@ -879,21 +1107,23 @@
                 siteName, loading, authenticated, adminUser, loginForm, activeTab, toast, busy, navGroups,
                 overview, orders, orderSearch, orderStatus, selectedOrder, trackingInput, refundForm, returnForm,
                 draftOrders, editingDraftOrder, returnsList,
-                products, productSearch, editingProduct, optionGen,
+                products, productSearch, editingProduct, optionGen, newImageUrl, uploadingMedia,
                 collections, editingCollection, categories, editingCategory,
-                priceLists, editingPriceList,
+                priceLists, editingPriceList, allProductVariants,
                 inventoryItems, reservations, stockLocations, editingInventory, editingReservation, editingLocation,
                 customers, customerSearch, selectedCustomer, editingCustomer, customerGroups, editingGroup,
                 promotions, editingPromotion, campaigns, editingCampaign,
                 regions, editingRegion,
                 settingsData, settingsSubTab, editingTaxRegion, editingSalesChannel, editingShippingOption, editingApiKey, editingReason, editingTaxonomy,
+                editingOrderAddress, adminUsers, newAdminUser, auditLogs, profilePassword,
                 fmtCurrency, fmtDate, toggleTheme, handleLogin, handleLogout, switchTab, loadTabData,
-                openOrderDetail, runOrderAction, fulfillAllItems, submitPartialRefund, submitOrderReturn, handleReturnAction,
+                openOrderDetail, openOrderAddressModal, saveOrderAddress, runOrderAction, fulfillAllItems, submitPartialRefund, submitOrderReturn, handleReturnAction,
+                createNewAdminUser, removeAdminUser, submitProfilePasswordChange,
                 openDraftOrderModal, saveDraftOrder, convertDraftOrder, deleteDraftOrder,
-                openProductEditor, generateVariantsFromOptions, saveProduct, deleteProduct,
+                openProductEditor, generateVariantsFromOptions, uploadProductImages, addProductImageUrl, setProductThumbnail, moveProductImage, removeProductImage, saveProduct, deleteProduct,
                 openCollectionModal, saveCollection, deleteCollection,
                 openCategoryModal, saveCategory, deleteCategory,
-                openPriceListModal, savePriceList, deletePriceList,
+                openPriceListModal, addPriceListRow, removePriceListRow, togglePriceListGroup, savePriceList, deletePriceList,
                 openInventoryModal, saveInventoryItem, deleteInventoryItem,
                 openReservationModal, saveReservation, deleteReservation,
                 openLocationModal, saveLocation, deleteLocation,
@@ -1223,7 +1453,10 @@
                             <div class="flex flex-col gap-6">
                                 <div class="card bg-base-200 border border-base-content/10">
                                     <div class="card-body text-sm gap-2">
-                                        <h2 class="card-title text-base">Customer</h2>
+                                        <div class="flex items-center justify-between">
+                                            <h2 class="card-title text-base">Customer</h2>
+                                            <button type="button" class="btn btn-xs btn-ghost" @click="openOrderAddressModal">Edit</button>
+                                        </div>
                                         <div><span class="opacity-60">Email:</span> {{ selectedOrder.email }}</div>
                                         <div v-if="selectedOrder.shipping_address">
                                             <div class="opacity-60 text-xs mt-2">Shipping Address</div>
@@ -1359,6 +1592,42 @@
                                     <input v-model="editingProduct.subtitle" type="text" placeholder="Subtitle" class="input input-bordered input-sm" />
                                     <textarea v-model="editingProduct.description" rows="3" placeholder="Description" class="textarea textarea-bordered textarea-sm"></textarea>
                                     <input v-model="editingProduct.thumbnail" type="text" placeholder="Thumbnail URL" class="input input-bordered input-sm" />
+                                </div></div>
+
+                                <div class="card bg-base-200 border border-base-content/10"><div class="card-body gap-3">
+                                    <div class="flex items-center justify-between">
+                                        <h2 class="card-title text-base">Media & Gallery</h2>
+                                        <span v-if="uploadingMedia" class="loading loading-spinner loading-xs"></span>
+                                    </div>
+                                    <div
+                                        class="border-2 border-dashed border-base-content/20 rounded-lg p-4 text-center hover:border-primary/60 transition-colors"
+                                        @dragover.prevent
+                                        @drop.prevent="uploadProductImages($event)"
+                                    >
+                                        <p class="text-xs opacity-70 mb-2">Drag and drop product images here, or pick files</p>
+                                        <input type="file" multiple accept="image/*" class="file-input file-input-bordered file-input-xs w-full max-w-xs" @change="uploadProductImages($event)" />
+                                    </div>
+                                    <div class="flex gap-2">
+                                        <input v-model="newImageUrl" type="text" placeholder="Or paste image URL (https://...)" class="input input-bordered input-xs flex-1" @keyup.enter="addProductImageUrl" />
+                                        <button type="button" class="btn btn-xs btn-outline" @click="addProductImageUrl">+ Add URL</button>
+                                    </div>
+                                    <div v-if="(editingProduct.images || []).length > 0" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-1">
+                                        <div v-for="(img, idx) in editingProduct.images" :key="idx" class="border border-base-content/15 rounded-lg p-2 bg-base-100 flex flex-col gap-2">
+                                            <img :src="typeof img === 'string' ? img : img.url" alt="Product media" class="w-full h-24 object-cover rounded bg-base-300" />
+                                            <div class="flex items-center justify-between gap-1">
+                                                <button
+                                                    type="button"
+                                                    :class="['btn btn-xs flex-1', editingProduct.thumbnail === (typeof img === 'string' ? img : img.url) ? 'btn-primary' : 'btn-ghost']"
+                                                    @click="setProductThumbnail(typeof img === 'string' ? img : img.url)"
+                                                >
+                                                    {{ editingProduct.thumbnail === (typeof img === 'string' ? img : img.url) ? 'Thumb' : 'Set Thumb' }}
+                                                </button>
+                                                <button type="button" class="btn btn-xs btn-ghost px-1" :disabled="idx === 0" @click="moveProductImage(idx, -1)">←</button>
+                                                <button type="button" class="btn btn-xs btn-ghost px-1" :disabled="idx === editingProduct.images.length - 1" @click="moveProductImage(idx, 1)">→</button>
+                                                <button type="button" class="btn btn-xs btn-ghost text-error px-1" @click="removeProductImage(idx)">✕</button>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div></div>
 
                                 <div class="card bg-base-200 border border-base-content/10"><div class="card-body gap-3">
@@ -1839,7 +2108,97 @@
                 </main>
             </div>
 
+                    <!-- SETTINGS: USERS -->
+                    <section v-if="activeTab === 'settings-users'" class="flex flex-col gap-4">
+                        <h1 class="text-2xl font-bold">Admin Users</h1>
+                        <div class="card bg-base-200 border border-base-content/10"><div class="card-body gap-3">
+                            <h2 class="card-title text-base">Add Superuser</h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <input v-model="newAdminUser.email" type="email" placeholder="admin@example.com" class="input input-bordered input-sm" />
+                                <input v-model="newAdminUser.password" type="password" placeholder="Password (min 8 chars)" class="input input-bordered input-sm" />
+                                <button type="button" class="btn btn-sm btn-primary" @click="createNewAdminUser">Create Admin User</button>
+                            </div>
+                        </div></div>
+                        <div class="card bg-base-200 border border-base-content/10 overflow-x-auto">
+                            <table class="table table-sm">
+                                <thead><tr><th>Email</th><th>ID</th><th>Created</th><th></th></tr></thead>
+                                <tbody>
+                                    <tr v-if="!adminUsers.length"><td colspan="4" class="text-center py-6 opacity-60">No superusers found (using ENV fallback).</td></tr>
+                                    <tr v-for="u in adminUsers" :key="u.id" class="hover">
+                                        <td class="font-semibold">{{ u.email }}</td>
+                                        <td class="font-mono text-xs opacity-60">{{ u.id }}</td>
+                                        <td class="text-xs opacity-70">{{ fmtDate(u.created) }}</td>
+                                        <td><button type="button" class="btn btn-xs btn-error btn-outline" :disabled="adminUser?.email === u.email" @click="removeAdminUser(u)">Delete</button></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    <!-- SETTINGS: WORKFLOWS / AUDIT LOGS -->
+                    <section v-if="activeTab === 'settings-workflows'" class="flex flex-col gap-4">
+                        <div class="flex items-center justify-between">
+                            <h1 class="text-2xl font-bold">Audit Logs & Workflow Events</h1>
+                            <button type="button" class="btn btn-sm btn-outline" @click="loadTabData('settings-workflows')">Refresh</button>
+                        </div>
+                        <div class="card bg-base-200 border border-base-content/10 overflow-x-auto">
+                            <table class="table table-sm">
+                                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Resource</th><th>Summary</th></tr></thead>
+                                <tbody>
+                                    <tr v-if="!auditLogs.length"><td colspan="5" class="text-center py-6 opacity-60">No audit events recorded yet.</td></tr>
+                                    <tr v-for="ev in auditLogs" :key="ev.id" class="hover">
+                                        <td class="text-xs opacity-70">{{ fmtDate(ev.created) }}</td>
+                                        <td class="text-xs font-mono">{{ ev.actor }}</td>
+                                        <td><span class="badge badge-xs badge-outline font-mono">{{ ev.action }}</span></td>
+                                        <td class="text-xs font-mono">{{ ev.resource_type }} {{ ev.resource_id }}</td>
+                                        <td class="text-sm">{{ ev.summary }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    <!-- SETTINGS: PROFILE -->
+                    <section v-if="activeTab === 'settings-profile'" class="flex flex-col gap-4 max-w-xl">
+                        <h1 class="text-2xl font-bold">Profile & Preferences</h1>
+                        <div class="card bg-base-200 border border-base-content/10"><div class="card-body gap-3">
+                            <h2 class="card-title text-base">Account</h2>
+                            <div class="text-sm"><span class="opacity-60">Signed in as:</span> <span class="font-mono font-semibold">{{ adminUser?.email }}</span></div>
+                            <div class="flex items-center gap-3 mt-1">
+                                <span class="text-sm opacity-70">Theme:</span>
+                                <button type="button" class="btn btn-sm btn-outline" @click="toggleTheme">Toggle Dark / Nord Theme</button>
+                            </div>
+                        </div></div>
+                        <div class="card bg-base-200 border border-base-content/10"><div class="card-body gap-3">
+                            <h2 class="card-title text-base">Change Password</h2>
+                            <input v-model="profilePassword.current_password" type="password" placeholder="Current Password" class="input input-bordered input-sm" />
+                            <input v-model="profilePassword.new_password" type="password" placeholder="New Password (min 8 chars)" class="input input-bordered input-sm" />
+                            <input v-model="profilePassword.confirm_password" type="password" placeholder="Confirm New Password" class="input input-bordered input-sm" />
+                            <button type="button" class="btn btn-sm btn-primary w-fit" @click="submitProfilePasswordChange">Update Password</button>
+                        </div></div>
+                    </section>
+
             <!-- MODALS -->
+                    <div v-if="editingOrderAddress" class="modal modal-open">
+                        <div class="modal-box flex flex-col gap-3">
+                            <h3 class="font-bold text-lg">Edit Order Contact & Shipping Address</h3>
+                            <input v-model="editingOrderAddress.email" type="email" placeholder="Customer Email" class="input input-bordered input-sm" />
+                            <div class="grid grid-cols-2 gap-2">
+                                <input v-model="editingOrderAddress.first_name" type="text" placeholder="First Name" class="input input-bordered input-sm" />
+                                <input v-model="editingOrderAddress.last_name" type="text" placeholder="Last Name" class="input input-bordered input-sm" />
+                            </div>
+                            <input v-model="editingOrderAddress.address_1" type="text" placeholder="Street Address" class="input input-bordered input-sm" />
+                            <div class="grid grid-cols-3 gap-2">
+                                <input v-model="editingOrderAddress.city" type="text" placeholder="City" class="input input-bordered input-sm" />
+                                <input v-model="editingOrderAddress.postal_code" type="text" placeholder="Postal Code" class="input input-bordered input-sm" />
+                                <input v-model="editingOrderAddress.country_code" type="text" placeholder="Country (us)" class="input input-bordered input-sm" />
+                            </div>
+                            <div class="modal-action">
+                                <button type="button" class="btn btn-sm" @click="editingOrderAddress = null">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-primary" @click="saveOrderAddress">Save Address</button>
+                            </div>
+                        </div>
+                    </div>
             <div v-if="editingDraftOrder" class="modal modal-open">
                 <div class="modal-box max-w-lg flex flex-col gap-3">
                     <h3 class="font-bold text-lg">{{ editingDraftOrder.id ? 'Edit Draft Order' : 'New Draft Order' }}</h3>
@@ -1903,14 +2262,54 @@
             </div>
 
             <div v-if="editingPriceList" class="modal modal-open">
-                <div class="modal-box flex flex-col gap-3">
+                <div class="modal-box max-w-3xl flex flex-col gap-3">
                     <h3 class="font-bold text-lg">{{ editingPriceList.id ? 'Edit Price List' : 'New Price List' }}</h3>
                     <input v-model="editingPriceList.title" type="text" placeholder="Title" class="input input-bordered input-sm" />
                     <div class="grid grid-cols-2 gap-2">
                         <select v-model="editingPriceList.type" class="select select-bordered select-sm"><option value="sale">Sale</option><option value="override">Override</option></select>
                         <select v-model="editingPriceList.status" class="select select-bordered select-sm"><option value="draft">Draft</option><option value="active">Active</option></select>
                     </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label class="form-control">
+                            <span class="label-text text-xs opacity-70 mb-1">Starts At (optional)</span>
+                            <input v-model="editingPriceList.starts_at" type="datetime-local" class="input input-bordered input-sm" />
+                        </label>
+                        <label class="form-control">
+                            <span class="label-text text-xs opacity-70 mb-1">Ends At (optional)</span>
+                            <input v-model="editingPriceList.ends_at" type="datetime-local" class="input input-bordered input-sm" />
+                        </label>
+                    </div>
                     <textarea v-model="editingPriceList.description" rows="2" placeholder="Description" class="textarea textarea-bordered textarea-sm"></textarea>
+                    <div v-if="customerGroups.length > 0" class="flex flex-col gap-1">
+                        <span class="text-xs font-semibold opacity-70">Customer Groups (leave empty for all customers)</span>
+                        <div class="flex flex-wrap gap-2">
+                            <label v-for="cg in customerGroups" :key="cg.id" class="label cursor-pointer gap-1.5 bg-base-200 px-2 py-1 rounded">
+                                <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" :checked="(editingPriceList.customer_group_ids || []).includes(cg.id)" @change="togglePriceListGroup(cg.id)" />
+                                <span class="label-text text-xs">{{ cg.name }}</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold opacity-70">Variant Prices ({{ (editingPriceList.prices || []).length }})</span>
+                            <button type="button" class="btn btn-xs btn-outline" @click="addPriceListRow">+ Add Price Row</button>
+                        </div>
+                        <div v-if="(editingPriceList.prices || []).length === 0" class="text-xs opacity-60 italic">No price rows added yet.</div>
+                        <div v-for="(row, rIdx) in (editingPriceList.prices || [])" :key="rIdx" class="grid grid-cols-12 gap-2 items-center">
+                            <select v-model="row.variant_id" class="select select-bordered select-xs col-span-6">
+                                <option value="">Select variant...</option>
+                                <option v-for="v in allProductVariants" :key="v.id" :value="v.id">{{ v.label }}</option>
+                            </select>
+                            <select v-model="row.currency_code" class="select select-bordered select-xs col-span-2">
+                                <option value="usd">USD</option>
+                                <option value="eur">EUR</option>
+                                <option value="gbp">GBP</option>
+                                <option value="dkk">DKK</option>
+                            </select>
+                            <input v-model.number="row.amount" type="number" step="0.01" min="0" placeholder="Amount" class="input input-bordered input-xs col-span-3" />
+                            <button type="button" class="btn btn-xs btn-ghost text-error col-span-1" @click="removePriceListRow(rIdx)">✕</button>
+                        </div>
+                    </div>
                     <div class="modal-action">
                         <button type="button" class="btn btn-sm" @click="editingPriceList = null">Cancel</button>
                         <button type="button" class="btn btn-sm btn-primary" @click="savePriceList">Save</button>

@@ -1,0 +1,40 @@
+<script server>
+    const { handleStripeWebhook } = require(`${__hooks}/pages/utils/medusa.js`)
+
+    response.header('Cache-Control', 'no-store')
+    const method = String(request?.method || 'GET').toUpperCase()
+    if (method !== 'POST') {
+        response.json(405, { error: 'Method not allowed' })
+        return
+    }
+
+    let rawBody = ''
+    try {
+        if (typeof request?.raw === 'string') {
+            rawBody = request.raw
+        } else if (typeof readerToString === 'function' && api?.event?.request?.body) {
+            rawBody = readerToString(api.event.request.body)
+        } else {
+            const parsed = typeof request?.body === 'function' ? request.body() : request?.body
+            rawBody = typeof parsed === 'string' ? parsed : JSON.stringify(parsed || {})
+        }
+    } catch (_) {
+        rawBody = ''
+    }
+
+    let sigHeader = ''
+    try {
+        const headers = typeof request?.headers === 'function' ? request.headers() : request?.headers || {}
+        const foundKey = Object.keys(headers).find((k) => k.toLowerCase() === 'stripe-signature')
+        if (foundKey) {
+            const val = headers[foundKey]
+            sigHeader = Array.isArray(val) ? String(val[0] || '') : String(val || '')
+        }
+        if (!sigHeader && api?.event?.request?.header?.get) {
+            sigHeader = String(api.event.request.header.get('Stripe-Signature') || '')
+        }
+    } catch (_) {}
+
+    const result = handleStripeWebhook(rawBody, sigHeader)
+    response.json(result.status, result.body)
+</script>

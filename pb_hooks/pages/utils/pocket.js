@@ -1,4 +1,5 @@
 const {
+    getEnv,
     POCKET_BLOGPOSTS,
     POCKET_CLIMBING_POSTS,
     POCKET_COLLECTION_ADMIN_SETTINGS,
@@ -45,12 +46,8 @@ function getAdminSetting(key) {
  * @returns {string}
  */
 function getConfigValue(envVarName, adminSettingKey = '') {
-    try {
-        if (envVarName && typeof process !== 'undefined' && process?.env?.[envVarName]) {
-            const trimmed = String(process.env[envVarName]).trim()
-            if (trimmed) return trimmed
-        }
-    } catch (_) {}
+    const envVal = getEnv(envVarName, '')
+    if (envVal) return envVal
 
     if (adminSettingKey) {
         try {

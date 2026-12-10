@@ -1,0 +1,85 @@
+<script server>
+    const { requireAdmin } = require(`${__hooks}/pages/utils/admin.js`)
+
+    const method = String(request?.method || 'GET').toUpperCase()
+    response.header('Cache-Control', 'no-store')
+
+    try {
+        requireAdmin(api)
+        if (method !== 'POST') {
+            response.json(405, { error: 'Method not allowed' })
+            return
+        }
+
+        const query = request?.url?.query || {}
+        let productId = typeof query.get === 'function' ? (query.get('product_id') || '') : (query.product_id || '')
+        if (!productId && request?.event?.request && typeof request.event.request.formValue === 'function') {
+            productId = request.event.request.formValue('product_id') || ''
+        }
+        productId = String(productId || '').trim()
+        if (!productId) {
+            response.json(400, { error: 'product_id is required to attach media' })
+            return
+        }
+
+        const rec = $app.findFirstRecordByFilter('store_products', 'product_id = {:pid}', { pid: productId })
+        if (!rec) {
+            response.json(404, { error: 'Product not found' })
+            return
+        }
+
+        let files = []
+        if (request?.event && typeof request.event.findUploadedFiles === 'function') {
+            try { files = request.event.findUploadedFiles('file') || [] } catch (_) {}
+            if (!files.length) {
+                try { files = request.event.findUploadedFiles('files') || [] } catch (_) {}
+            }
+        }
+        if (!files || !files.length) {
+            response.json(400, { error: 'No files uploaded' })
+            return
+        }
+
+        rec.set('gallery+', files)
+        $app.save(rec)
+
+        const galleryFiles = rec.get('gallery') || []
+        const colName = typeof rec.collection === 'function' ? rec.collection().name : 'store_products'
+        const galleryUrls = (Array.isArray(galleryFiles) ? galleryFiles : []).map(
+            (fname) => `/api/files/${colName}/${rec.id}/${fname}`
+        )
+
+        let existingImages = []
+        try {
+            const raw = rec.get('images')
+            existingImages = typeof raw === 'string' ? JSON.parse(raw) : (Array.isArray(raw) ? raw : [])
+        } catch (_) {
+            existingImages = []
+        }
+        const seen = new Set(existingImages.map((img) => (typeof img === 'string' ? img : img?.url)).filter(Boolean))
+        const mergedImages = existingImages.slice()
+        galleryUrls.forEach((url, idx) => {
+            if (!seen.has(url)) {
+                seen.add(url)
+                mergedImages.push({ id: `img_${productId}_${Date.now()}_${idx}`, url })
+            }
+        })
+
+        const currentThumb = String(rec.get('thumbnail') || '').trim()
+        const nextThumb = currentThumb || galleryUrls[0] || ''
+        rec.set('images', JSON.stringify(mergedImages))
+        if (!currentThumb && nextThumb) {
+            rec.set('thumbnail', nextThumb)
+        }
+        $app.save(rec)
+
+        response.json(200, {
+            ok: true,
+            urls: galleryUrls,
+            images: mergedImages,
+            thumbnail: nextThumb,
+        })
+    } catch (err) {
+        response.json(err?.status || 400, { error: err?.message || 'Upload failed' })
+    }
+</script>
