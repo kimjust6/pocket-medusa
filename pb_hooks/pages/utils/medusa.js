@@ -1413,7 +1413,10 @@ function verifyPaymentSession(cart, deps = {}) {
 
     if (providerId === "pp_stripe_stripe") {
         const stripeSecretKey = getEnv("STRIPE_SECRET_KEY");
-        if (stripeSecretKey && piId) {
+        if (stripeSecretKey) {
+            if (!piId) {
+                throw new Error("Stripe PaymentIntent is missing for this checkout session");
+            }
             const res = sendHttpRequest(
                 {
                     url: `https://api.stripe.com/v1/payment_intents/${encodeURIComponent(piId)}`,

@@ -10,7 +10,7 @@
     }
 
     const authCheck = verifyConfiguredSecret(
-        api?.event || api,
+        request?.event || api?.event || api,
         'ADYEN_WEBHOOK_SECRET',
         '',
         ['X-Adyen-Webhook-Secret', 'X-Webhook-Secret']

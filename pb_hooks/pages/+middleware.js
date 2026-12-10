@@ -32,11 +32,12 @@ module.exports = function (api) {
                 "Content-Security-Policy",
                 [
                     "default-src 'self'",
-                    "script-src 'self' 'unsafe-inline'",
+                    "script-src 'self' 'unsafe-inline' https://js.stripe.com https://checkoutshopper-test.adyen.com https://checkoutshopper-live.adyen.com",
+                    "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://checkoutshopper-test.adyen.com https://checkoutshopper-live.adyen.com",
                     "frame-ancestors 'self'",
-                    "img-src 'self' data: blob: https://medusa-public-images.s3.eu-west-1.amazonaws.com",
-                    "connect-src 'self'",
-                    "style-src 'self' 'unsafe-inline'",
+                    "img-src 'self' data: blob: https://medusa-public-images.s3.eu-west-1.amazonaws.com https://*.stripe.com https://checkoutshopper-test.adyen.com https://checkoutshopper-live.adyen.com",
+                    "connect-src 'self' https://api.stripe.com https://checkoutshopper-test.adyen.com https://checkoutshopper-live.adyen.com",
+                    "style-src 'self' 'unsafe-inline' https://checkoutshopper-test.adyen.com https://checkoutshopper-live.adyen.com",
                     "font-src 'self' data:",
                     "worker-src 'self' blob:",
                 ].join("; ")

@@ -1044,13 +1044,20 @@
                 }
 
                 watch(
-                    () => [step.value, activePaymentSession.value?.id, activePaymentSession.value?.data?.client_secret],
+                    () => [
+                        step.value,
+                        activePaymentSession.value?.id,
+                        activePaymentSession.value?.provider_id,
+                        activePaymentSession.value?.data?.client_secret,
+                        activePaymentSession.value?.data?.session_id,
+                    ],
                     () => {
                         if (step.value === 4) {
                             if (isLiveStripe.value) mountStripeElement();
                             if (isLiveAdyen.value) mountAdyenDropin();
                         }
-                    }
+                    },
+                    { immediate: true }
                 );
 
                 const regionCountries = computed(() => {

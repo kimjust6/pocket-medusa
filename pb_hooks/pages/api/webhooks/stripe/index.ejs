@@ -9,11 +9,12 @@
     }
 
     let rawBody = ''
+    const pbEvent = request?.event || api?.event
     try {
         if (typeof request?.raw === 'string') {
             rawBody = request.raw
-        } else if (typeof readerToString === 'function' && api?.event?.request?.body) {
-            rawBody = readerToString(api.event.request.body)
+        } else if (typeof readerToString === 'function' && pbEvent?.request?.body) {
+            rawBody = readerToString(pbEvent.request.body)
         } else {
             const parsed = typeof request?.body === 'function' ? request.body() : request?.body
             rawBody = typeof parsed === 'string' ? parsed : JSON.stringify(parsed || {})
@@ -30,8 +31,8 @@
             const val = headers[foundKey]
             sigHeader = Array.isArray(val) ? String(val[0] || '') : String(val || '')
         }
-        if (!sigHeader && api?.event?.request?.header?.get) {
-            sigHeader = String(api.event.request.header.get('Stripe-Signature') || '')
+        if (!sigHeader && pbEvent?.request?.header?.get) {
+            sigHeader = String(pbEvent.request.header.get('Stripe-Signature') || '')
         }
     } catch (_) {}
 
