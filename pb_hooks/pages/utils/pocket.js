@@ -1,10 +1,10 @@
-const {
-    getEnv,
-    POCKET_BLOGPOSTS,
-    POCKET_CLIMBING_POSTS,
-    POCKET_COLLECTION_ADMIN_SETTINGS,
-    getPostTypeConfig,
-} = require('./constants')
+const { getEnv } = require('./constants')
+const POCKET_COLLECTION_ADMIN_SETTINGS = 'admin_settings'
+const POCKET_BLOGPOSTS = 'blogposts'
+const POCKET_CLIMBING_POSTS = 'climbing_logs'
+const getPostTypeConfig = (isClimbing) => ({
+    collection: isClimbing ? POCKET_CLIMBING_POSTS : POCKET_BLOGPOSTS,
+})
 
 const ADMIN_SETTING_TTL_MS = 60 * 1000
 const adminSettingCache = new Map()

@@ -105,6 +105,38 @@ function getAdminSecret(deps = {}) {
     if (envSecret) return String(envSecret);
     const jwtSecret = deps.env?.JWT_SECRET || getEnv("JWT_SECRET", "");
     if (jwtSecret) return String(jwtSecret);
+
+    // Share across all PocketBase Goja VM isolates via $app.store() (and persist in store_settings when available)
+    const app = getPbApp(deps);
+    try {
+        if (app && typeof app.store === "function") {
+            const appStore = app.store();
+            const existing = appStore.get("__pm_admin_session_secret");
+            if (existing) return String(existing);
+
+            const settings = pbGetStoreSettings(app) || {};
+            let persisted = settings.admin_session_secret ? String(settings.admin_session_secret) : "";
+            if (!persisted) {
+                let rand = "";
+                try {
+                    if (typeof $security !== "undefined" && typeof $security.randomString === "function") {
+                        rand = $security.randomString(32);
+                    } else {
+                        rand = require("crypto").randomBytes(16).toString("hex");
+                    }
+                } catch (_) {
+                    rand = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                }
+                persisted = `pm_admin_${rand}`;
+                try {
+                    pbSaveStoreSettings(app, { ...settings, admin_session_secret: persisted });
+                } catch (_) {}
+            }
+            appStore.set("__pm_admin_session_secret", persisted);
+            return persisted;
+        }
+    } catch (_) {}
+
     if (!globalThis.__PM_ADMIN_DEV_SECRET__) {
         let rand = "";
         try {

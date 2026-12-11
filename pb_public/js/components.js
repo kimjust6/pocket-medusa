@@ -216,7 +216,7 @@
                     adding.value = false;
                 }
             }
-            return { adding, quickAdd };
+            return { store, adding, quickAdd };
         },
         template: `
             <div class="card glass-card border border-base-content/10 hover:border-accent/40 transition-all group overflow-hidden flex flex-col">
@@ -257,7 +257,7 @@
                                 @click="quickAdd"
                             >
                                 <span v-if="adding" class="loading loading-spinner loading-xs"></span>
-                                <span v-else>+ Add</span>
+                                <span v-else>{{ store.t('quick_add', '+ Add') }}</span>
                             </button>
                         </div>
                     </div>
@@ -333,27 +333,31 @@
         props: {
             cart: { type: Object, required: true },
         },
+        setup() {
+            const store = inject('storeState');
+            return { store };
+        },
         template: `
             <div class="space-y-2 text-sm">
                 <div class="flex justify-between opacity-80">
-                    <span>Subtotal</span>
+                    <span>{{ store.t('subtotal', 'Subtotal') }}</span>
                     <span>{{ cart.formatted_subtotal || '$0.00' }}</span>
                 </div>
                 <div v-if="cart.discount_total > 0" class="flex justify-between text-success">
-                    <span>Discount</span>
+                    <span>{{ store.t('discount', 'Discount') }}</span>
                     <span>-{{ cart.formatted_discount_total }}</span>
                 </div>
                 <div class="flex justify-between opacity-80">
-                    <span>Shipping</span>
-                    <span>{{ cart.shipping_total > 0 ? cart.formatted_shipping_total : (cart.shipping_methods && cart.shipping_methods.length ? 'Free' : 'Calculated at checkout') }}</span>
+                    <span>{{ store.t('shipping', 'Shipping') }}</span>
+                    <span>{{ cart.shipping_total > 0 ? cart.formatted_shipping_total : (cart.shipping_methods && cart.shipping_methods.length ? store.t('free', 'Free') : 'Calculated at checkout') }}</span>
                 </div>
                 <div class="flex justify-between opacity-80">
-                    <span>Estimated Tax (8%)</span>
+                    <span>{{ store.t('tax', 'Estimated Tax') }} (8%)</span>
                     <span>{{ cart.formatted_tax_total || '$0.00' }}</span>
                 </div>
                 <div class="divider my-1"></div>
                 <div class="flex justify-between text-base font-bold text-base-content">
-                    <span>Total</span>
+                    <span>{{ store.t('total', 'Total') }}</span>
                     <span class="text-accent">{{ cart.formatted_total || '$0.00' }}</span>
                 </div>
             </div>
@@ -382,7 +386,7 @@
                     <div class="flex items-center justify-between p-4 border-b border-base-content/10">
                         <h2 class="text-lg font-bold inline-flex items-center gap-2">
                             <AppIcon name="bag" icon-class="w-5 h-5 text-accent" />
-                            Cart ({{ store.cart.value.item_count || 0 }})
+                            {{ store.t('cart', 'Cart') }} ({{ store.cart.value.item_count || 0 }})
                         </h2>
                         <button type="button" class="btn btn-sm btn-ghost btn-circle" @click="close" aria-label="Close cart">
                             <AppIcon name="close" icon-class="w-4 h-4" />
@@ -394,8 +398,8 @@
 
                         <div v-if="!store.cart.value.items || !store.cart.value.items.length" class="text-center py-12 opacity-70">
                             <AppIcon name="cart" icon-class="w-12 h-12 mx-auto mb-3 opacity-40" />
-                            <p class="mb-4">Your cart is empty.</p>
-                            <router-link to="/store" class="btn btn-primary btn-sm no-underline" @click="close">Browse Store</router-link>
+                            <p class="mb-4">{{ store.t('empty_cart', 'Your cart is empty.') }}</p>
+                            <router-link to="/store" class="btn btn-primary btn-sm no-underline" @click="close">{{ store.t('browse_store', 'Browse Store') }}</router-link>
                         </div>
 
                         <div v-for="item in store.cart.value.items" :key="item.id" class="flex gap-3 p-3 rounded-xl bg-base-200/40 border border-base-content/10">
@@ -420,8 +424,8 @@
                     <div v-if="store.cart.value.items && store.cart.value.items.length" class="p-4 border-t border-base-content/10 space-y-4 bg-base-200/30">
                         <CartTotals :cart="store.cart.value" />
                         <div class="grid grid-cols-2 gap-2">
-                            <router-link to="/cart" class="btn btn-outline btn-sm no-underline" @click="close">View Cart</router-link>
-                            <router-link to="/checkout" class="btn btn-primary btn-sm no-underline" @click="close">Checkout</router-link>
+                            <router-link to="/cart" class="btn btn-outline btn-sm no-underline" @click="close">{{ store.t('view_cart', 'View Cart') }}</router-link>
+                            <router-link to="/checkout" class="btn btn-primary btn-sm no-underline" @click="close">{{ store.t('checkout', 'Checkout') }}</router-link>
                         </div>
                     </div>
                 </aside>
@@ -490,13 +494,13 @@
 
                 <div class="hidden flex-none lg:flex items-center gap-6 px-2 text-sm">
                     <router-link
-                        v-for="item in (appConfig.navigation || [])"
+                        v-for="item in (appConfig.navigation || []).filter(i => i.url !== '/search' && i.url !== '/account')"
                         :key="item.url"
                         :to="item.url"
                         class="font-medium hover:text-secondary transition-colors duration-200 no-underline text-base-content"
                         active-class="text-accent"
                     >
-                        {{ item.title }}
+                        {{ store.t(item.title.toLowerCase(), item.title) }}
                     </router-link>
                 </div>
 
@@ -508,7 +512,7 @@
                         @click="searchOpen = !searchOpen"
                     >
                         <AppIcon name="search" icon-class="w-4 h-4" />
-                        <span class="hidden xl:inline">Search</span>
+                        <span class="hidden xl:inline">{{ store.t('search', 'Search') }}</span>
                     </button>
 
                     <div class="hidden md:flex items-center gap-1.5">
@@ -517,7 +521,7 @@
                     </div>
 
                     <router-link to="/account" class="btn btn-ghost btn-sm hidden sm:inline-flex no-underline">
-                        Account
+                        {{ store.t('account', 'Account') }}
                     </router-link>
 
                     <button
@@ -527,7 +531,7 @@
                         @click="store.cartDrawerOpen.value = true"
                     >
                         <AppIcon name="cart" icon-class="w-5 h-5" />
-                        <span class="hidden sm:inline">Cart</span>
+                        <span class="hidden sm:inline">{{ store.t('cart', 'Cart') }}</span>
                         <span
                             v-if="store.cart.value && store.cart.value.item_count > 0"
                             class="badge badge-accent badge-xs font-bold"
@@ -589,11 +593,12 @@
         components: { RegionSelector },
         setup() {
             const appConfig = inject('appConfig', {});
+            const store = inject('storeState');
             function closeDrawer() {
                 const d = document.getElementById('my-drawer-3');
                 if (d) d.checked = false;
             }
-            return { appConfig, closeDrawer };
+            return { appConfig, store, closeDrawer };
         },
         template: `
             <div class="drawer-side z-50">
@@ -602,12 +607,12 @@
                     <ul class="menu gap-1">
                         <li><router-link to="/" @click="closeDrawer">Home</router-link></li>
                         <li v-for="item in (appConfig.navigation || [])" :key="item.url">
-                            <router-link :to="item.url" @click="closeDrawer">{{ item.title }}</router-link>
+                            <router-link :to="item.url" @click="closeDrawer">{{ store.t(item.title.toLowerCase(), item.title) }}</router-link>
                         </li>
-                        <li><router-link to="/cart" @click="closeDrawer">Cart</router-link></li>
-                        <li><router-link to="/shipping" @click="closeDrawer">Shipping</router-link></li>
-                        <li><router-link to="/returns" @click="closeDrawer">Returns</router-link></li>
-                        <li><router-link to="/faq" @click="closeDrawer">FAQ</router-link></li>
+                        <li><router-link to="/cart" @click="closeDrawer">{{ store.t('cart', 'Cart') }}</router-link></li>
+                        <li><router-link to="/shipping" @click="closeDrawer">{{ store.t('shipping_info', 'Shipping') }}</router-link></li>
+                        <li><router-link to="/returns" @click="closeDrawer">{{ store.t('returns', 'Returns') }}</router-link></li>
+                        <li><router-link to="/faq" @click="closeDrawer">{{ store.t('faq', 'FAQ') }}</router-link></li>
                     </ul>
                     <div class="p-2 border-t border-base-content/10">
                         <RegionSelector />
@@ -622,26 +627,27 @@
         components: { RegionSelector, LocaleSelector },
         setup() {
             const appConfig = inject('appConfig', {});
-            return { appConfig };
+            const store = inject('storeState');
+            return { appConfig, store };
         },
         template: `
             <footer class="glass-surface border-t border-base-content/10 mt-12">
                 <div class="py-10 border-base-300 text-center text-sm text-base-content flex flex-col items-center justify-center px-6 md:px-14 gap-4">
                     <nav aria-label="Store & Policy Links">
                         <ul class="text-base-content text-sm flex gap-6 flex-row flex-wrap justify-center items-center">
-                            <li><router-link to="/store" class="font-medium hover:text-secondary transition-colors no-underline">Store</router-link></li>
+                            <li><router-link to="/store" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('store', 'Store') }}</router-link></li>
                             <li v-for="col in (appConfig.collections || [])" :key="col.id">
                                 <router-link :to="'/collections/' + col.handle" class="font-medium hover:text-secondary transition-colors no-underline">{{ col.title }}</router-link>
                             </li>
                             <li v-for="cat in (appConfig.categories || []).filter(c => !c.parent_category_id)" :key="cat.id">
                                 <router-link :to="'/categories/' + cat.handle" class="font-medium hover:text-secondary transition-colors no-underline">{{ cat.name }}</router-link>
                             </li>
-                            <li><router-link to="/shipping" class="font-medium hover:text-secondary transition-colors no-underline">Shipping</router-link></li>
-                            <li><router-link to="/returns" class="font-medium hover:text-secondary transition-colors no-underline">Returns</router-link></li>
-                            <li><router-link to="/faq" class="font-medium hover:text-secondary transition-colors no-underline">FAQ</router-link></li>
-                            <li><router-link to="/contact" class="font-medium hover:text-secondary transition-colors no-underline">Contact</router-link></li>
-                            <li><router-link to="/privacy" class="font-medium hover:text-secondary transition-colors no-underline">Privacy</router-link></li>
-                            <li><router-link to="/terms" class="font-medium hover:text-secondary transition-colors no-underline">Terms</router-link></li>
+                            <li><router-link to="/shipping" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('shipping_info', 'Shipping') }}</router-link></li>
+                            <li><router-link to="/returns" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('returns', 'Returns') }}</router-link></li>
+                            <li><router-link to="/faq" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('faq', 'FAQ') }}</router-link></li>
+                            <li><router-link to="/contact" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('contact', 'Contact') }}</router-link></li>
+                            <li><router-link to="/privacy" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('privacy', 'Privacy') }}</router-link></li>
+                            <li><router-link to="/terms" class="font-medium hover:text-secondary transition-colors no-underline">{{ store.t('terms', 'Terms') }}</router-link></li>
                         </ul>
                     </nav>
                     <div class="flex flex-wrap items-center justify-center gap-3">

@@ -1,19 +1,28 @@
+<%
+    const { listCollections, listCategories } = require(`${__hooks}/pages/utils/medusa.js`);
+    const footerCollections = listCollections();
+    const footerCategories = (listCategories() || []).filter((c) => !c.parent_category_id);
+%>
 <!-- Footer -->
-<footer class="glass-surface border-t border-base-content/10">
+<footer class="glass-surface border-t border-base-content/10 mt-12">
     <div class="py-10 border-base-300 text-center text-sm text-base-content flex flex-col items-center justify-center px-6 md:px-14 gap-4">
         <nav aria-label="Store & Policy Links">
             <ul class="text-base-content text-sm flex gap-6 flex-row flex-wrap justify-center items-center">
                 <li><a href="/store" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Store</a></li>
-                <li><a href="/collections/summer-essentials" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Collections</a></li>
+                <% footerCollections.forEach(function(col) { %>
+                    <li><a href="/collections/<%= col.handle %>" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline"><%= col.title %></a></li>
+                <% }); %>
+                <% footerCategories.forEach(function(cat) { %>
+                    <li><a href="/categories/<%= cat.handle %>" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline"><%= cat.name %></a></li>
+                <% }); %>
                 <li><a href="/shipping" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Shipping</a></li>
                 <li><a href="/returns" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Returns</a></li>
                 <li><a href="/faq" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">FAQ</a></li>
                 <li><a href="/contact" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Contact</a></li>
                 <li><a href="/privacy" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Privacy</a></li>
                 <li><a href="/terms" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Terms</a></li>
-                <li><a href="/admin" class="font-medium text-base-content hover:text-secondary transition-colors duration-200 no-underline">Admin Portal</a></li>
             </ul>
         </nav>
-        <p class="opacity-60">&copy; <%= new Date().getFullYear() %> <%= data.siteName %>. Powered by PocketPages &amp; Medusa.</p>
+        <p class="opacity-60">&copy; <%= new Date().getFullYear() %> <%= data.siteName %>. Powered by PocketPages, Vue.js &amp; Medusa.</p>
     </div>
 </footer>

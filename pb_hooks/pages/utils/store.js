@@ -113,6 +113,8 @@ function prepareCatalogViewData(api, data, opts = {}) {
     const option = String(api?.request?.url?.query?.option || opts.option || "").trim();
     const option_values = String(api?.request?.url?.query?.option_values || api?.request?.url?.query?.optionValueIds || opts.option_values || "").trim();
     const tag = String(api?.request?.url?.query?.tag || opts.tag || "").trim();
+    const min_price = String(api?.request?.url?.query?.min_price ?? opts.min_price ?? "").trim();
+    const max_price = String(api?.request?.url?.query?.max_price ?? opts.max_price ?? "").trim();
 
     const allCategories = listCategories();
     const currentCategory = category
@@ -143,6 +145,8 @@ function prepareCatalogViewData(api, data, opts = {}) {
         option,
         option_values,
         tag,
+        min_price,
+        max_price,
         region_id: session.region.id,
         customer_group_ids: session.customer?.group_ids || [],
     });
@@ -175,7 +179,10 @@ function prepareCatalogViewData(api, data, opts = {}) {
         option,
         option_values,
         tag,
+        min_price,
+        max_price,
         ...catalog,
+        region: session.region,
         locale: session.locale,
         locales: listLocales(),
         policies: getRegionPolicies(session.region),

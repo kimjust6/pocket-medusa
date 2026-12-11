@@ -104,7 +104,7 @@
                 onMounted(loadHome);
                 watch(() => storeState.region.value?.id, () => loadHome());
 
-                return { loading, featuredProducts, saleProducts, collections, collectionRails, appConfig };
+                return { store: storeState, loading, featuredProducts, saleProducts, collections, collectionRails, appConfig };
             },
             template: `
                 <div class="not-prose">
@@ -116,10 +116,10 @@
                                 <div class="flex flex-wrap justify-center gap-3">
                                     <router-link to="/store" class="btn btn-primary no-underline gap-2">
                                         <AppIcon name="bag" icon-class="w-4 h-4" />
-                                        Shop All Products
+                                        {{ store.t('shop_all', 'Shop All Products') }}
                                     </router-link>
                                     <router-link to="/collections/summer-essentials" class="btn btn-outline no-underline gap-2">
-                                        Explore Collections
+                                        {{ store.t('explore_collections', 'Explore Collections') }}
                                         <AppIcon name="arrow-right" icon-class="w-4 h-4" />
                                     </router-link>
                                 </div>
@@ -147,8 +147,8 @@
 
                     <section class="max-w-7xl mx-auto px-4 md:px-8 py-8">
                         <div class="flex items-center justify-between mb-6">
-                            <h2 class="text-2xl font-bold">Featured Products</h2>
-                            <router-link to="/store" class="link link-accent text-sm no-underline">See all &rarr;</router-link>
+                            <h2 class="text-2xl font-bold">{{ store.t('featured_products', 'Featured Products') }}</h2>
+                            <router-link to="/store" class="link link-accent text-sm no-underline">{{ store.t('view_all', 'See all') }} &rarr;</router-link>
                         </div>
                         <div v-if="loading && !featuredProducts.length" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                             <div v-for="n in 4" :key="n" class="skeleton h-80 rounded-2xl"></div>
@@ -727,7 +727,7 @@
                                     >
                                         <span v-if="adding" class="loading loading-spinner loading-sm"></span>
                                         <AppIcon v-else name="cart" icon-class="w-5 h-5" />
-                                        <span>{{ inStock ? 'Add to Cart' : 'Out of Stock' }}</span>
+                                        <span>{{ inStock ? store.t('add_to_cart', 'Add to Cart') : store.t('out_of_stock', 'Out of Stock') }}</span>
                                     </button>
                                 </div>
 
@@ -830,14 +830,14 @@
                             <span class="font-semibold">Already have an account?</span>
                             <span class="opacity-75 ml-1">Sign in for faster checkout and order tracking.</span>
                         </div>
-                        <router-link to="/account" class="btn btn-sm btn-outline no-underline">Sign In</router-link>
+                        <router-link to="/account" class="btn btn-sm btn-outline no-underline">{{ store.t('sign_in', 'Sign In') }}</router-link>
                     </div>
                     <div v-if="itemError" class="alert alert-error text-sm mb-4">{{ itemError }}</div>
 
                     <div v-if="!store.cart.value.items || !store.cart.value.items.length" class="glass-card p-12 rounded-2xl text-center border border-base-content/10">
                         <AppIcon name="cart" icon-class="w-12 h-12 mx-auto mb-3 opacity-40" />
-                        <p class="text-lg mb-4 opacity-75">Your cart is currently empty.</p>
-                        <router-link to="/store" class="btn btn-primary no-underline">Continue Shopping</router-link>
+                        <p class="text-lg mb-4 opacity-75">{{ store.t('empty_cart', 'Your cart is currently empty.') }}</p>
+                        <router-link to="/store" class="btn btn-primary no-underline">{{ store.t('browse_store', 'Continue Shopping') }}</router-link>
                     </div>
 
                     <div v-else class="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -874,7 +874,7 @@
                             <h2 class="text-lg font-bold">Order Summary</h2>
                             <PromoCodeForm :cart="store.cart.value" />
                             <CartTotals :cart="store.cart.value" />
-                            <router-link to="/checkout" class="btn btn-primary w-full no-underline">Proceed to Checkout</router-link>
+                            <router-link to="/checkout" class="btn btn-primary w-full no-underline">{{ store.t('proceed_to_checkout', 'Proceed to Checkout') }}</router-link>
                         </div>
                     </div>
                 </section>
@@ -1395,7 +1395,7 @@
                                     </label>
                                     <button v-if="!isLiveAdyen" type="button" class="btn btn-primary w-full" :disabled="submitting || !acceptedTerms" @click="placeOrder">
                                         <span v-if="submitting" class="loading loading-spinner loading-sm"></span>
-                                        <span v-else>Place Order ({{ store.cart.value.formatted_total }})</span>
+                                        <span v-else>{{ store.t('place_order', 'Place Order') }} ({{ store.cart.value.formatted_total }})</span>
                                     </button>
                                 </div>
                             </div>

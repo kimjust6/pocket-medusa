@@ -1,6 +1,6 @@
 <script server>
     const { getStoreSession } = require(`${__hooks}/pages/utils/store.js`)
-    const { listRegions } = require(`${__hooks}/pages/utils/medusa.js`)
+    const { listRegions, listLocales } = require(`${__hooks}/pages/utils/medusa.js`)
     const { applySectionMeta } = require(`${__hooks}/pages/utils/seo.js`)
     const { SITE_NAME } = require(`${__hooks}/pages/utils/constants.js`)
     const { getBaseUrl } = require(`${__hooks}/pages/utils/format.js`)
@@ -20,6 +20,8 @@
         cart: session.cart,
         region: session.region,
         regions: listRegions(),
+        locale: session.locale,
+        locales: listLocales(),
         customer: session.customer,
     }
 </script>
