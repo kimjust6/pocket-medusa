@@ -336,6 +336,7 @@
                 );
 
                 return {
+                    store: storeState,
                     loading,
                     products,
                     facets,
@@ -617,6 +618,7 @@
                 watch(() => [route.params.handle, storeState.region.value?.id], loadProduct, { immediate: true });
 
                 return {
+                    store: storeState,
                     loading,
                     fetchError,
                     product,
